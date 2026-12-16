@@ -10,6 +10,21 @@ export type BeltLevel =
   | 'Brown Belt'
   | 'Black Belt';
 
+export interface BatchOption {
+  id: string;
+  name: string;
+  timing: string;
+  label: string;
+}
+
+export interface ExistingParentOption {
+  id: string;
+  name: string;
+  phone: string;
+  email: string;
+  address: string;
+}
+
 export interface StudentRecord {
   id: string;
   studentCode: string;
@@ -17,8 +32,10 @@ export interface StudentRecord {
   dateOfBirth: string;
   gender: 'Male' | 'Female' | 'Other';
   beltLevel: BeltLevel;
+  batchId?: string;
   batchName: string;
   admissionDate: string;
+  parentId?: string;
   parentName: string;
   parentPhone: string;
   parentEmail: string;

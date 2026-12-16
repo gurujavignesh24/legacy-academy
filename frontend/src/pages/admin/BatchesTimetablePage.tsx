@@ -1,14 +1,18 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
+import axios from 'axios';
 import {
+  AlertCircle,
   Calendar,
   CheckCircle2,
   Clock,
+  Loader2,
   Plus,
   Save,
   Trash2,
 } from 'lucide-react';
 import StatusBadge from '../../components/StatusBadge';
+import api from '../../services/api';
 
 interface BatchItem {
   id: string;
@@ -19,6 +23,7 @@ interface BatchItem {
 }
 
 interface TimetableDay {
+  dayOfWeek: number;
   day: string;
   focus: string;
   isHoliday: boolean;
@@ -31,79 +36,14 @@ interface SpecialDateItem {
   type: 'HOLIDAY' | 'SPECIAL_CLASS';
 }
 
-const TIMETABLE_STORAGE_KEY = 'legacy_preview_timetable_v1';
-const BATCHES_STORAGE_KEY = 'legacy_preview_batches_v1';
-const HOLIDAYS_STORAGE_KEY = 'legacy_preview_holidays_v1';
-
-const DEFAULT_BATCHES: BatchItem[] = [
-  {
-    id: 'batch-a',
-    name: 'Evening Batch A',
-    timing: '6:00 PM – 7:00 PM',
-    days: 'Monday – Saturday',
-    capacity: 20,
-  },
-  {
-    id: 'batch-b',
-    name: 'Evening Batch B',
-    timing: '7:00 PM – 8:00 PM',
-    days: 'Monday – Saturday',
-    capacity: 20,
-  },
-];
-
-const DEFAULT_TIMETABLE: TimetableDay[] = [
-  { day: 'Monday', focus: 'Stretching, punches and blocks', isHoliday: false },
-  { day: 'Tuesday', focus: 'Kata practice', isHoliday: false },
-  { day: 'Wednesday', focus: 'Kata checking', isHoliday: false },
-  { day: 'Thursday', focus: 'Kumite practice', isHoliday: false },
-  { day: 'Friday', focus: 'Kumite movement checking', isHoliday: false },
-  {
-    day: 'Saturday',
-    focus: 'Running, games and warm-up activities',
-    isHoliday: false,
-  },
-  {
-    day: 'Sunday',
-    focus: 'Holiday (unless a special event is scheduled)',
-    isHoliday: true,
-  },
-];
-
-const DEFAULT_SPECIAL_DATES: SpecialDateItem[] = [
-  {
-    id: 'sp-1',
-    date: '2026-12-27',
-    title: 'Sunday Special Kata Revision for Belt Exam',
-    type: 'SPECIAL_CLASS',
-  },
-  {
-    id: 'sp-2',
-    date: '2027-01-01',
-    title: 'New Year Academy Holiday',
-    type: 'HOLIDAY',
-  },
-];
-
-function loadFromStorage<T>(key: string, fallback: T): T {
-  try {
-    const raw = localStorage.getItem(key);
-    return raw ? (JSON.parse(raw) as T) : fallback;
-  } catch {
-    return fallback;
-  }
-}
-
 export default function BatchesTimetablePage() {
-  const [batches, setBatches] = useState<BatchItem[]>(() =>
-    loadFromStorage(BATCHES_STORAGE_KEY, DEFAULT_BATCHES)
-  );
-  const [timetable, setTimetable] = useState<TimetableDay[]>(() =>
-    loadFromStorage(TIMETABLE_STORAGE_KEY, DEFAULT_TIMETABLE)
-  );
-  const [specialDates, setSpecialDates] = useState<SpecialDateItem[]>(() =>
-    loadFromStorage(HOLIDAYS_STORAGE_KEY, DEFAULT_SPECIAL_DATES)
-  );
+  const [batches, setBatches] = useState<BatchItem[]>([]);
+  const [timetable, setTimetable] = useState<TimetableDay[]>([]);
+  const [specialDates, setSpecialDates] = useState<SpecialDateItem[]>([]);
+
+  const [loading, setLoading] = useState(true);
+  const [savingTimetable, setSavingTimetable] = useState(false);
+  const [error, setError] = useState('');
 
   // Add batch inputs
   const [newBatchName, setNewBatchName] = useState('');
@@ -117,6 +57,38 @@ export default function BatchesTimetablePage() {
   );
 
   const [savedBanner, setSavedBanner] = useState('');
+
+  useEffect(() => {
+    let mounted = true;
+
+    api
+      .get<{
+        success: boolean;
+        batches: BatchItem[];
+        timetable: TimetableDay[];
+        specialDates: SpecialDateItem[];
+      }>('/schedule')
+      .then((res) => {
+        if (!mounted) return;
+        setBatches(res.data.batches);
+        setTimetable(res.data.timetable);
+        setSpecialDates(res.data.specialDates);
+      })
+      .catch((err) => {
+        if (!mounted) return;
+        const msg = axios.isAxiosError(err)
+          ? (err.response?.data as { message?: string })?.message
+          : undefined;
+        setError(msg || 'Failed to load batches and timetable.');
+      })
+      .finally(() => {
+        if (mounted) setLoading(false);
+      });
+
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   const updateDayFocus = (index: number, focus: string) => {
     setSavedBanner('');
@@ -134,55 +106,104 @@ export default function BatchesTimetablePage() {
     );
   };
 
-  const saveTimetable = () => {
-    localStorage.setItem(TIMETABLE_STORAGE_KEY, JSON.stringify(timetable));
-    setSavedBanner(
-      'Weekly training timetable saved and synced for instructor and parent views.'
-    );
+  const saveTimetable = async () => {
+    setSavingTimetable(true);
+    setError('');
+    setSavedBanner('');
+
+    try {
+      const response = await api.put<{ success: boolean; message: string }>(
+        '/schedule/timetable',
+        {
+          entries: timetable.map((t) => ({
+            dayOfWeek: t.dayOfWeek,
+            dayName: t.day,
+            focus: t.focus,
+            isHoliday: t.isHoliday,
+          })),
+        }
+      );
+      setSavedBanner(response.data.message);
+    } catch (err) {
+      const msg = axios.isAxiosError(err)
+        ? (err.response?.data as { message?: string })?.message
+        : undefined;
+      setError(msg || 'Failed to save weekly timetable.');
+    } finally {
+      setSavingTimetable(false);
+    }
   };
 
-  const handleAddBatch = (e: FormEvent<HTMLFormElement>) => {
+  const handleAddBatch = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!newBatchName.trim() || !newBatchTiming.trim()) return;
-    const updated: BatchItem[] = [
-      ...batches,
-      {
-        id: `batch-${Date.now()}`,
-        name: newBatchName.trim(),
-        timing: newBatchTiming.trim(),
-        days: 'Monday – Saturday',
-        capacity: 20,
-      },
-    ];
-    setBatches(updated);
-    localStorage.setItem(BATCHES_STORAGE_KEY, JSON.stringify(updated));
-    setNewBatchName('');
-    setNewBatchTiming('');
+    setError('');
+
+    try {
+      const response = await api.post<{ success: boolean; batch: BatchItem }>(
+        '/schedule/batches',
+        {
+          name: newBatchName.trim(),
+          timing: newBatchTiming.trim(),
+        }
+      );
+      setBatches((prev) => [...prev, response.data.batch]);
+      setNewBatchName('');
+      setNewBatchTiming('');
+    } catch (err) {
+      const msg = axios.isAxiosError(err)
+        ? (err.response?.data as { message?: string })?.message
+        : undefined;
+      setError(msg || 'Failed to create batch.');
+    }
   };
 
-  const handleAddSpecialDate = (e: FormEvent<HTMLFormElement>) => {
+  const handleAddSpecialDate = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!eventDate || !eventTitle.trim()) return;
-    const updated: SpecialDateItem[] = [
-      ...specialDates,
-      {
-        id: `sp-${Date.now()}`,
+    setError('');
+
+    try {
+      const response = await api.post<{
+        success: boolean;
+        event: SpecialDateItem;
+      }>('/schedule/events', {
         date: eventDate,
         title: eventTitle.trim(),
         type: eventType,
-      },
-    ];
-    setSpecialDates(updated);
-    localStorage.setItem(HOLIDAYS_STORAGE_KEY, JSON.stringify(updated));
-    setEventDate('');
-    setEventTitle('');
+      });
+      setSpecialDates((prev) => [...prev, response.data.event]);
+      setEventDate('');
+      setEventTitle('');
+    } catch (err) {
+      const msg = axios.isAxiosError(err)
+        ? (err.response?.data as { message?: string })?.message
+        : undefined;
+      setError(msg || 'Failed to add schedule entry.');
+    }
   };
 
-  const removeSpecialDate = (id: string) => {
-    const updated = specialDates.filter((item) => item.id !== id);
-    setSpecialDates(updated);
-    localStorage.setItem(HOLIDAYS_STORAGE_KEY, JSON.stringify(updated));
+  const removeSpecialDate = async (id: string) => {
+    setError('');
+    try {
+      await api.delete(`/schedule/events/${id}`);
+      setSpecialDates((prev) => prev.filter((item) => item.id !== id));
+    } catch (err) {
+      const msg = axios.isAxiosError(err)
+        ? (err.response?.data as { message?: string })?.message
+        : undefined;
+      setError(msg || 'Failed to remove schedule entry.');
+    }
   };
+
+  if (loading) {
+    return (
+      <div className="bg-white border border-gray-200 rounded-xl p-12 flex items-center justify-center gap-2 text-sm text-legacy-muted">
+        <Loader2 className="w-5 h-5 animate-spin text-legacy-black" />
+        <span>Loading batches and weekly schedule...</span>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -195,6 +216,16 @@ export default function BatchesTimetablePage() {
           schedule academy holidays or special sessions
         </p>
       </div>
+
+      {error && (
+        <div
+          role="alert"
+          className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+        >
+          <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-legacy-red" />
+          <span>{error}</span>
+        </div>
+      )}
 
       {/* Section 1: Editable Weekly Timetable */}
       <section className="bg-white border border-gray-200 rounded-xl p-5 space-y-4">
@@ -209,11 +240,16 @@ export default function BatchesTimetablePage() {
           </div>
           <button
             type="button"
+            disabled={savingTimetable}
             onClick={saveTimetable}
-            className="h-10 px-4 rounded-lg bg-legacy-red text-white text-xs font-semibold hover:bg-legacy-red-hover inline-flex items-center justify-center gap-1.5 cursor-pointer"
+            className="h-10 px-4 rounded-lg bg-legacy-red text-white text-xs font-semibold hover:bg-legacy-red-hover disabled:opacity-60 inline-flex items-center justify-center gap-1.5 cursor-pointer"
           >
-            <Save className="w-4 h-4" />
-            <span>Save Timetable</span>
+            {savingTimetable ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Save className="w-4 h-4" />
+            )}
+            <span>{savingTimetable ? 'Saving...' : 'Save Timetable'}</span>
           </button>
         </div>
 
@@ -227,7 +263,7 @@ export default function BatchesTimetablePage() {
         <div className="space-y-2.5">
           {timetable.map((row, idx) => (
             <div
-              key={row.day}
+              key={row.dayOfWeek}
               className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center p-3 rounded-lg border border-gray-200 bg-gray-50/70"
             >
               <div className="sm:col-span-3 flex items-center justify-between sm:justify-start gap-2">
@@ -332,37 +368,43 @@ export default function BatchesTimetablePage() {
           </div>
 
           <div className="space-y-2.5">
-            {specialDates.map((item) => (
-              <div
-                key={item.id}
-                className="p-3.5 rounded-lg border border-gray-200 bg-gray-50/70 flex items-center justify-between gap-3"
-              >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <p className="text-sm font-semibold text-legacy-black">
-                      {item.title}
-                    </p>
-                    <StatusBadge
-                      label={
-                        item.type === 'HOLIDAY' ? 'Holiday' : 'Special Class'
-                      }
-                      variant={item.type === 'HOLIDAY' ? 'danger' : 'dark'}
-                    />
-                  </div>
-                  <p className="text-xs text-legacy-muted mt-0.5">
-                    Date: {item.date}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  aria-label="Remove event"
-                  onClick={() => removeSpecialDate(item.id)}
-                  className="p-2 text-gray-400 hover:text-legacy-red cursor-pointer"
+            {specialDates.length === 0 ? (
+              <p className="text-xs text-legacy-muted py-2">
+                No holidays or special sessions scheduled yet.
+              </p>
+            ) : (
+              specialDates.map((item) => (
+                <div
+                  key={item.id}
+                  className="p-3.5 rounded-lg border border-gray-200 bg-gray-50/70 flex items-center justify-between gap-3"
                 >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              </div>
-            ))}
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <p className="text-sm font-semibold text-legacy-black">
+                        {item.title}
+                      </p>
+                      <StatusBadge
+                        label={
+                          item.type === 'HOLIDAY' ? 'Holiday' : 'Special Class'
+                        }
+                        variant={item.type === 'HOLIDAY' ? 'danger' : 'dark'}
+                      />
+                    </div>
+                    <p className="text-xs text-legacy-muted mt-0.5">
+                      Date: {item.date}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Remove event"
+                    onClick={() => removeSpecialDate(item.id)}
+                    className="p-2 text-gray-400 hover:text-legacy-red cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              ))
+            )}
           </div>
 
           <form

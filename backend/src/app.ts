@@ -2,6 +2,13 @@ import express, { Request, Response } from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
+import { prisma } from './config/prisma';
+import authRoutes from './routes/auth.routes';
+import studentRoutes from './routes/student.routes';
+import attendanceRoutes from './routes/attendance.routes';
+import feeRoutes from './routes/fee.routes';
+import scheduleRoutes from './routes/schedule.routes';
+import dashboardRoutes from './routes/dashboard.routes';
 
 const app = express();
 
@@ -33,18 +40,37 @@ app.use('/api', apiLimiter);
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));
 
-// 5. Health-check route
-app.get('/api/health', (_req: Request, res: Response) => {
-  res.status(200).json({
-    success: true,
-    application: 'LEGACY – Martial Arts Academy Management System API',
-    status: 'OK',
-    environment: process.env.NODE_ENV || 'development',
-    timestamp: new Date().toISOString(),
-  });
+// 5. Health-check route (verifies Express + PostgreSQL connection)
+app.get('/api/health', async (_req: Request, res: Response) => {
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+    res.status(200).json({
+      success: true,
+      application: 'LEGACY – Martial Arts Academy Management System API',
+      status: 'OK',
+      database: 'CONNECTED',
+      environment: process.env.NODE_ENV || 'development',
+      timestamp: new Date().toISOString(),
+    });
+  } catch (error) {
+    console.error('Health check DB error:', error);
+    res.status(500).json({
+      success: false,
+      status: 'ERROR',
+      database: 'DISCONNECTED',
+    });
+  }
 });
 
-// 6. Fallback for unknown routes
+// 6. API Routes
+app.use('/api/auth', authRoutes);
+app.use('/api/students', studentRoutes);
+app.use('/api/attendance', attendanceRoutes);
+app.use('/api/fees', feeRoutes);
+app.use('/api/schedule', scheduleRoutes);
+app.use('/api/dashboard', dashboardRoutes);
+
+// 7. Fallback for unknown routes
 app.use((_req: Request, res: Response) => {
   res.status(404).json({
     success: false,

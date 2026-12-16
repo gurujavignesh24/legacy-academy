@@ -1,0 +1,495 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ==========================================
+// ENUMS
+// ==========================================
+
+enum UserRole {
+  ADMIN
+  PARENT
+}
+
+enum Gender {
+  MALE
+  FEMALE
+  OTHER
+}
+
+enum BeltLevel {
+  WHITE
+  YELLOW
+  ORANGE
+  GREEN
+  BLUE
+  PURPLE
+  BROWN
+  BLACK
+}
+
+enum StudentStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum AttendanceStatus {
+  PRESENT
+  ABSENT
+  LEAVE
+}
+
+enum FeeType {
+  ADMISSION
+  MONTHLY
+  EXAM
+  TOURNAMENT
+}
+
+enum FeeStatus {
+  PAID
+  PENDING
+  OVERDUE
+  WAIVED
+}
+
+enum PaymentMethod {
+  UPI_PHONEPE
+  CASH
+  BANK_TRANSFER
+}
+
+enum EventType {
+  HOLIDAY
+  SPECIAL_CLASS
+}
+
+enum ExamStatus {
+  UPCOMING
+  COMPLETED
+  CANCELLED
+}
+
+enum ExamResult {
+  PENDING
+  PASS
+  FAIL
+}
+
+enum TournamentLevel {
+  DISTRICT
+  STATE
+  NATIONAL
+  INVITATIONAL
+}
+
+enum TournamentStatus {
+  UPCOMING
+  ONGOING
+  COMPLETED
+  CANCELLED
+}
+
+enum PermissionStatus {
+  PENDING
+  APPROVED
+  DECLINED
+}
+
+enum MedalType {
+  GOLD
+  SILVER
+  BRONZE
+  PARTICIPATION
+}
+
+enum AnnouncementScope {
+  ALL
+  BATCH
+  PENDING_FEES
+}
+
+enum NotificationType {
+  ANNOUNCEMENT
+  FEE
+  TOURNAMENT
+  BELT_EXAM
+  SYSTEM
+}
+
+// ==========================================
+// 1. USERS & PARENTS
+// ==========================================
+
+model User {
+  id           String    @id @default(cuid())
+  fullName     String
+  email        String?   @unique
+  phone        String    @unique
+  passwordHash String
+  role         UserRole
+  isActive     Boolean   @default(true)
+  lastLoginAt  DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  parentProfile         Parent?
+  markedAttendances     Attendance[]             @relation("MarkedAttendance")
+  confirmedPayments     Payment[]                @relation("ConfirmedPayments")
+  tournamentPermissions TournamentRegistration[] @relation("TournamentPermissions")
+  announcements         Announcement[]           @relation("PublishedAnnouncements")
+  notifications         Notification[]
+}
+
+model Parent {
+  id             String   @id @default(cuid())
+  userId         String   @unique
+  address        String?
+  emergencyPhone String?
+  occupation     String?
+  notes          String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  students Student[]
+}
+
+// ==========================================
+// 2. BATCHES, STUDENTS & ADMISSIONS
+// ==========================================
+
+model Batch {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  timing      String
+  daysOfWeek  String   @default("Monday - Saturday")
+  maxCapacity Int      @default(25)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  students         Student[]
+  attendances      Attendance[]
+  timetableEntries TimetableEntry[]
+  announcements    Announcement[]
+}
+
+model Student {
+  id               String        @id @default(cuid())
+  studentCode      String        @unique
+  fullName         String
+  dateOfBirth      DateTime      @db.Date
+  gender           Gender
+  currentBelt      BeltLevel     @default(WHITE)
+  admissionDate    DateTime      @db.Date
+  photoUrl         String?
+  address          String?
+  emergencyContact String?
+  medicalNotes     String?
+  status           StudentStatus @default(ACTIVE)
+  parentId         String
+  batchId          String?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  parent                  Parent                   @relation(fields: [parentId], references: [id], onDelete: Restrict)
+  batch                   Batch?                   @relation(fields: [batchId], references: [id], onDelete: SetNull)
+  admission               Admission?
+  attendances             Attendance[]
+  feeRecords              FeeRecord[]
+  beltExamRegistrations   BeltExamRegistration[]
+  beltHistory             BeltHistory[]
+  tournamentRegistrations TournamentRegistration[]
+  tournamentResults       TournamentResult[]
+  achievements            Achievement[]
+
+  @@index([parentId])
+  @@index([batchId])
+  @@index([status])
+}
+
+model Admission {
+  id            String   @id @default(cuid())
+  studentId     String   @unique
+  admissionFee  Int      @default(1500)
+  admissionDate DateTime @db.Date
+  formNumber    String?
+  remarks       String?
+  createdAt     DateTime @default(now())
+
+  student Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+}
+
+// ==========================================
+// 3. ATTENDANCE
+// ==========================================
+
+model Attendance {
+  id         String           @id @default(cuid())
+  studentId  String
+  batchId    String?
+  date       DateTime         @db.Date
+  status     AttendanceStatus
+  remarks    String?
+  markedById String?
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
+
+  student  Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  batch    Batch?  @relation(fields: [batchId], references: [id], onDelete: SetNull)
+  markedBy User?   @relation("MarkedAttendance", fields: [markedById], references: [id], onDelete: SetNull)
+
+  @@unique([studentId, date])
+  @@index([date])
+  @@index([batchId, date])
+}
+
+// ==========================================
+// 4. FEES & PAYMENTS
+// ==========================================
+
+model FeeStructure {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  feeType     FeeType
+  amount      Int
+  description String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  feeRecords FeeRecord[]
+}
+
+model FeeRecord {
+  id             String    @id @default(cuid())
+  studentId      String
+  feeStructureId String?
+  feeType        FeeType
+  billingMonth   String?
+  billingLabel   String
+  amount         Int
+  dueDate        DateTime  @db.Date
+  status         FeeStatus @default(PENDING)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  student      Student       @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  feeStructure FeeStructure? @relation(fields: [feeStructureId], references: [id], onDelete: SetNull)
+  payments     Payment[]
+
+  @@index([studentId, status])
+  @@index([billingMonth])
+}
+
+model Payment {
+  id             String        @id @default(cuid())
+  feeRecordId    String
+  amountPaid     Int
+  paymentDate    DateTime      @db.Date
+  paymentMethod  PaymentMethod
+  transactionRef String?
+  notes          String?
+  confirmedById  String?
+  createdAt      DateTime      @default(now())
+
+  feeRecord   FeeRecord @relation(fields: [feeRecordId], references: [id], onDelete: Cascade)
+  confirmedBy User?     @relation("ConfirmedPayments", fields: [confirmedById], references: [id], onDelete: SetNull)
+
+  @@index([feeRecordId])
+}
+
+// ==========================================
+// 5. TIMETABLE & HOLIDAYS
+// ==========================================
+
+model TimetableEntry {
+  id        String   @id @default(cuid())
+  dayOfWeek Int      @unique // 0 = Sunday, 1 = Monday ... 6 = Saturday
+  dayName   String
+  focus     String
+  isHoliday Boolean  @default(false)
+  batchId   String?
+  updatedAt DateTime @updatedAt
+
+  batch Batch? @relation(fields: [batchId], references: [id], onDelete: SetNull)
+}
+
+model HolidayEvent {
+  id          String    @id @default(cuid())
+  date        DateTime  @db.Date
+  title       String
+  description String?
+  eventType   EventType @default(HOLIDAY)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([date])
+}
+
+// ==========================================
+// 6. BELT EXAMINATIONS & HISTORY
+// ==========================================
+
+model BeltExam {
+  id          String     @id @default(cuid())
+  title       String
+  examDate    DateTime   @db.Date
+  venue       String?
+  examFee     Int        @default(0)
+  description String?
+  status      ExamStatus @default(UPCOMING)
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  registrations BeltExamRegistration[]
+  beltHistories BeltHistory[]
+}
+
+model BeltExamRegistration {
+  id             String     @id @default(cuid())
+  beltExamId     String
+  studentId      String
+  currentBelt    BeltLevel
+  targetBelt     BeltLevel
+  isEligible     Boolean    @default(true)
+  practicalScore Int?
+  writtenScore   Int?
+  result         ExamResult @default(PENDING)
+  remarks        String?
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+
+  beltExam BeltExam @relation(fields: [beltExamId], references: [id], onDelete: Cascade)
+  student  Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@unique([beltExamId, studentId])
+}
+
+model BeltHistory {
+  id                String    @id @default(cuid())
+  studentId         String
+  beltLevel         BeltLevel
+  achievedDate      DateTime  @db.Date
+  beltExamId        String?
+  certificateNumber String?
+  remarks           String?
+  createdAt         DateTime  @default(now())
+
+  student  Student   @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  beltExam BeltExam? @relation(fields: [beltExamId], references: [id], onDelete: SetNull)
+
+  @@index([studentId])
+}
+
+// ==========================================
+// 7. TOURNAMENTS & ACHIEVEMENTS
+// ==========================================
+
+model Tournament {
+  id                   String           @id @default(cuid())
+  name                 String
+  startDate            DateTime         @db.Date
+  endDate              DateTime?        @db.Date
+  venue                String
+  level                TournamentLevel  @default(DISTRICT)
+  registrationDeadline DateTime?        @db.Date
+  entryFee             Int              @default(0)
+  description          String?
+  status               TournamentStatus @default(UPCOMING)
+  createdAt            DateTime         @default(now())
+  updatedAt            DateTime         @updatedAt
+
+  registrations TournamentRegistration[]
+  results       TournamentResult[]
+}
+
+model TournamentRegistration {
+  id               String           @id @default(cuid())
+  tournamentId     String
+  studentId        String
+  categories       String[]
+  parentPermission PermissionStatus @default(PENDING)
+  permissionAt     DateTime?
+  permissionById   String?
+  feePaid          Boolean          @default(false)
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  tournament   Tournament        @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  student      Student           @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  permissionBy User?             @relation("TournamentPermissions", fields: [permissionById], references: [id], onDelete: SetNull)
+  result       TournamentResult?
+
+  @@unique([tournamentId, studentId])
+}
+
+model TournamentResult {
+  id             String    @id @default(cuid())
+  registrationId String    @unique
+  studentId      String
+  tournamentId   String
+  category       String
+  medal          MedalType
+  remarks        String?
+  createdAt      DateTime  @default(now())
+
+  registration TournamentRegistration @relation(fields: [registrationId], references: [id], onDelete: Cascade)
+  student      Student                @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  tournament   Tournament             @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+}
+
+model Achievement {
+  id             String   @id @default(cuid())
+  studentId      String
+  title          String
+  eventName      String
+  achievedDate   DateTime @db.Date
+  category       String?
+  certificateUrl String?
+  issuedBy       String?
+  createdAt      DateTime @default(now())
+
+  student Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@index([studentId])
+}
+
+// ==========================================
+// 8. ANNOUNCEMENTS & NOTIFICATIONS
+// ==========================================
+
+model Announcement {
+  id            String            @id @default(cuid())
+  title         String
+  message       String
+  targetScope   AnnouncementScope @default(ALL)
+  targetBatchId String?
+  publishedById String
+  isPinned      Boolean           @default(false)
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+
+  targetBatch Batch? @relation(fields: [targetBatchId], references: [id], onDelete: SetNull)
+  publishedBy User   @relation("PublishedAnnouncements", fields: [publishedById], references: [id], onDelete: Cascade)
+}
+
+model Notification {
+  id        String           @id @default(cuid())
+  userId    String
+  title     String
+  message   String
+  type      NotificationType @default(SYSTEM)
+  isRead    Boolean          @default(false)
+  createdAt DateTime         @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead])
+}

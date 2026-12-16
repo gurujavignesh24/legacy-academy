@@ -1,94 +1,145 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import axios from 'axios';
 import {
+  AlertCircle,
   Calendar,
   CheckCircle2,
   ClipboardCheck,
+  Loader2,
   Save,
   Users,
 } from 'lucide-react';
 import StatusBadge from '../../components/StatusBadge';
-import { ACADEMY_BATCHES } from '../../types/academy.types';
-import { getPreviewStudents } from '../../utils/previewStore';
+import api from '../../services/api';
+import type { BatchOption } from '../../types/academy.types';
 
 type AttendanceStatus = 'PRESENT' | 'ABSENT' | 'LEAVE';
 
-// Stored as: { "2026-12-16": { "stu-001": "PRESENT", "stu-002": "LEAVE" } }
-type AttendanceStore = Record<string, Record<string, AttendanceStatus>>;
-
-const ATTENDANCE_STORAGE_KEY = 'legacy_preview_attendance_v1';
-
-function loadAttendanceStore(): AttendanceStore {
-  try {
-    const raw = localStorage.getItem(ATTENDANCE_STORAGE_KEY);
-    return raw ? (JSON.parse(raw) as AttendanceStore) : {};
-  } catch {
-    return {};
-  }
-}
-
-function saveAttendanceStore(data: AttendanceStore): void {
-  localStorage.setItem(ATTENDANCE_STORAGE_KEY, JSON.stringify(data));
+interface AttendanceStudentItem {
+  id: string;
+  studentCode: string;
+  fullName: string;
+  beltLevel: string;
+  batchId: string;
+  batchName: string;
 }
 
 export default function AttendancePage() {
-  const activeStudents = useMemo(
-    () => getPreviewStudents().filter((s) => s.status === 'ACTIVE'),
-    []
-  );
-
   const [selectedDate, setSelectedDate] = useState(
     new Date().toISOString().split('T')[0]
   );
   const [selectedBatch, setSelectedBatch] = useState<string>('ALL');
-  const [store, setStore] = useState<AttendanceStore>(() =>
-    loadAttendanceStore()
+
+  const [batches, setBatches] = useState<BatchOption[]>([]);
+  const [students, setStudents] = useState<AttendanceStudentItem[]>([]);
+  const [dateRecord, setDateRecord] = useState<Record<string, AttendanceStatus>>(
+    {}
   );
+
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
   const [savedNotice, setSavedNotice] = useState('');
 
-  const batchStudents = useMemo(() => {
-    if (selectedBatch === 'ALL') return activeStudents;
-    return activeStudents.filter((s) => s.batchName === selectedBatch);
-  }, [activeStudents, selectedBatch]);
+  useEffect(() => {
+    let mounted = true;
+    setLoading(true);
+    setError('');
 
-  const dateRecord = store[selectedDate] || {};
+    api
+      .get<{
+        success: boolean;
+        batches: BatchOption[];
+        students: AttendanceStudentItem[];
+        records: Record<string, AttendanceStatus>;
+      }>('/attendance', {
+        params: {
+          date: selectedDate,
+          batchId: selectedBatch,
+        },
+      })
+      .then((res) => {
+        if (!mounted) return;
+        setBatches(res.data.batches);
+        setStudents(res.data.students);
+        setDateRecord(res.data.records);
+      })
+      .catch((err) => {
+        if (!mounted) return;
+        const msg = axios.isAxiosError(err)
+          ? (err.response?.data as { message?: string })?.message
+          : undefined;
+        setError(msg || 'Failed to load attendance session.');
+      })
+      .finally(() => {
+        if (mounted) setLoading(false);
+      });
+
+    return () => {
+      mounted = false;
+    };
+  }, [selectedDate, selectedBatch]);
 
   const setStudentStatus = (studentId: string, status: AttendanceStatus) => {
     setSavedNotice('');
-    setStore((prev) => ({
+    setDateRecord((prev) => ({
       ...prev,
-      [selectedDate]: {
-        ...(prev[selectedDate] || {}),
-        [studentId]: status,
-      },
+      [studentId]: status,
     }));
   };
 
   const markAllPresent = () => {
     setSavedNotice('');
-    const updatedForDate: Record<string, AttendanceStatus> = {
-      ...(store[selectedDate] || {}),
-    };
-    batchStudents.forEach((student) => {
-      updatedForDate[student.id] = 'PRESENT';
+    const updated: Record<string, AttendanceStatus> = { ...dateRecord };
+    students.forEach((student) => {
+      updated[student.id] = 'PRESENT';
     });
-    setStore((prev) => ({
-      ...prev,
-      [selectedDate]: updatedForDate,
-    }));
+    setDateRecord(updated);
   };
 
-  const handleSaveSession = () => {
-    saveAttendanceStore(store);
-    setSavedNotice(
-      `Attendance saved for ${selectedDate}. Re-saving updates the same session record (no duplicates created).`
-    );
+  const handleSaveSession = async () => {
+    const entries = students
+      .filter((s) => Boolean(dateRecord[s.id]))
+      .map((s) => ({
+        studentId: s.id,
+        status: dateRecord[s.id],
+      }));
+
+    if (entries.length === 0) {
+      setError('Mark at least one student before saving attendance.');
+      return;
+    }
+
+    setSaving(true);
+    setError('');
+    setSavedNotice('');
+
+    try {
+      const response = await api.post<{ success: boolean; message: string }>(
+        '/attendance/bulk',
+        {
+          date: selectedDate,
+          records: entries,
+        }
+      );
+      setSavedNotice(
+        `${response.data.message} Re-saving updates the same session record (no duplicates created).`
+      );
+    } catch (err) {
+      const msg = axios.isAxiosError(err)
+        ? (err.response?.data as { message?: string })?.message
+        : undefined;
+      setError(msg || 'Failed to save attendance records.');
+    } finally {
+      setSaving(false);
+    }
   };
 
   const summary = useMemo(() => {
     let present = 0;
     let absent = 0;
     let leave = 0;
-    batchStudents.forEach((student) => {
+    students.forEach((student) => {
       const st = dateRecord[student.id];
       if (st === 'PRESENT') present += 1;
       else if (st === 'ABSENT') absent += 1;
@@ -96,18 +147,16 @@ export default function AttendancePage() {
     });
     const marked = present + absent + leave;
     const percentage =
-      batchStudents.length > 0
-        ? Math.round((present / batchStudents.length) * 100)
-        : 0;
+      students.length > 0 ? Math.round((present / students.length) * 100) : 0;
     return {
-      total: batchStudents.length,
+      total: students.length,
       present,
       absent,
       leave,
-      unmarked: batchStudents.length - marked,
+      unmarked: students.length - marked,
       percentage,
     };
-  }, [batchStudents, dateRecord]);
+  }, [students, dateRecord]);
 
   return (
     <div className="space-y-5">
@@ -118,27 +167,32 @@ export default function AttendancePage() {
             Daily Attendance
           </h2>
           <p className="text-sm text-legacy-muted">
-            Mark batch-wise Present, Absent, or Leave records for active
-            students
+            Mark batch-wise Present, Absent, or Leave records in PostgreSQL
           </p>
         </div>
 
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
+            disabled={loading || students.length === 0}
             onClick={markAllPresent}
-            className="h-10 px-4 rounded-lg border border-gray-300 bg-white text-xs font-semibold text-legacy-black hover:bg-gray-50 inline-flex items-center gap-1.5 cursor-pointer"
+            className="h-10 px-4 rounded-lg border border-gray-300 bg-white text-xs font-semibold text-legacy-black hover:bg-gray-50 disabled:opacity-50 inline-flex items-center gap-1.5 cursor-pointer"
           >
             <ClipboardCheck className="w-4 h-4 text-green-600" />
             <span>Mark All Present</span>
           </button>
           <button
             type="button"
+            disabled={saving || loading}
             onClick={handleSaveSession}
-            className="h-10 px-4 rounded-lg bg-legacy-red text-white text-xs font-semibold hover:bg-legacy-red-hover inline-flex items-center gap-1.5 cursor-pointer"
+            className="h-10 px-4 rounded-lg bg-legacy-red text-white text-xs font-semibold hover:bg-legacy-red-hover disabled:opacity-60 inline-flex items-center gap-1.5 cursor-pointer"
           >
-            <Save className="w-4 h-4" />
-            <span>Save Attendance</span>
+            {saving ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Save className="w-4 h-4" />
+            )}
+            <span>{saving ? 'Saving...' : 'Save Attendance'}</span>
           </button>
         </div>
       </div>
@@ -176,9 +230,9 @@ export default function AttendancePage() {
             className="w-full h-11 px-3 rounded-lg border border-gray-300 bg-white text-sm focus:outline-none focus:border-legacy-black"
           >
             <option value="ALL">All Active Batches</option>
-            {ACADEMY_BATCHES.map((batch) => (
-              <option key={batch} value={batch}>
-                {batch}
+            {batches.map((batch) => (
+              <option key={batch.id} value={batch.id}>
+                {batch.label}
               </option>
             ))}
           </select>
@@ -221,7 +275,16 @@ export default function AttendancePage() {
         </div>
       </div>
 
-      {/* Saved Confirmation Banner */}
+      {error && (
+        <div
+          role="alert"
+          className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+        >
+          <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-legacy-red" />
+          <span>{error}</span>
+        </div>
+      )}
+
       {savedNotice && (
         <div className="flex items-start gap-2.5 rounded-xl border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800">
           <CheckCircle2 className="w-4 h-4 mt-0.5 shrink-0 text-green-600" />
@@ -234,9 +297,9 @@ export default function AttendancePage() {
         <div className="px-4 py-3 bg-gray-50 border-b border-gray-200 flex items-center justify-between">
           <span className="text-xs font-bold uppercase tracking-wide text-legacy-muted inline-flex items-center gap-1.5">
             <Users className="w-4 h-4" />
-            Active Students ({batchStudents.length})
+            Active Students ({students.length})
           </span>
-          {summary.unmarked > 0 && (
+          {!loading && summary.unmarked > 0 && (
             <StatusBadge
               label={`${summary.unmarked} unmarked`}
               variant="warning"
@@ -244,69 +307,79 @@ export default function AttendancePage() {
           )}
         </div>
 
-        <div className="divide-y divide-gray-100">
-          {batchStudents.map((student) => {
-            const currentStatus = dateRecord[student.id];
-            return (
-              <div
-                key={student.id}
-                className="p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
-              >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <p className="text-sm font-bold text-legacy-black">
-                      {student.fullName}
+        {loading ? (
+          <div className="p-10 flex items-center justify-center gap-2 text-sm text-legacy-muted">
+            <Loader2 className="w-5 h-5 animate-spin text-legacy-black" />
+            <span>Loading roster for {selectedDate}...</span>
+          </div>
+        ) : students.length === 0 ? (
+          <div className="p-10 text-center text-sm text-legacy-muted">
+            No active students found in this batch.
+          </div>
+        ) : (
+          <div className="divide-y divide-gray-100">
+            {students.map((student) => {
+              const currentStatus = dateRecord[student.id];
+              return (
+                <div
+                  key={student.id}
+                  className="p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <p className="text-sm font-bold text-legacy-black">
+                        {student.fullName}
+                      </p>
+                      <span className="text-xs font-mono text-legacy-muted">
+                        {student.studentCode}
+                      </span>
+                      <StatusBadge label={student.beltLevel} variant="neutral" />
+                    </div>
+                    <p className="text-xs text-legacy-muted mt-0.5">
+                      {student.batchName}
                     </p>
-                    <span className="text-xs font-mono text-legacy-muted">
-                      {student.studentCode}
-                    </span>
-                    <StatusBadge label={student.beltLevel} variant="neutral" />
                   </div>
-                  <p className="text-xs text-legacy-muted mt-0.5">
-                    {student.batchName}
-                  </p>
-                </div>
 
-                {/* Touch-Friendly 44px Status Controls */}
-                <div className="grid grid-cols-3 gap-2 sm:w-72 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setStudentStatus(student.id, 'PRESENT')}
-                    className={`h-11 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
-                      currentStatus === 'PRESENT'
-                        ? 'bg-green-600 text-white border-green-600'
-                        : 'bg-white text-legacy-black border-gray-300 hover:bg-green-50'
-                    }`}
-                  >
-                    Present
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setStudentStatus(student.id, 'ABSENT')}
-                    className={`h-11 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
-                      currentStatus === 'ABSENT'
-                        ? 'bg-legacy-red text-white border-legacy-red'
-                        : 'bg-white text-legacy-black border-gray-300 hover:bg-red-50'
-                    }`}
-                  >
-                    Absent
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setStudentStatus(student.id, 'LEAVE')}
-                    className={`h-11 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
-                      currentStatus === 'LEAVE'
-                        ? 'bg-amber-600 text-white border-amber-600'
-                        : 'bg-white text-legacy-black border-gray-300 hover:bg-amber-50'
-                    }`}
-                  >
-                    Leave
-                  </button>
+                  <div className="grid grid-cols-3 gap-2 sm:w-72 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setStudentStatus(student.id, 'PRESENT')}
+                      className={`h-11 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                        currentStatus === 'PRESENT'
+                          ? 'bg-green-600 text-white border-green-600'
+                          : 'bg-white text-legacy-black border-gray-300 hover:bg-green-50'
+                      }`}
+                    >
+                      Present
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setStudentStatus(student.id, 'ABSENT')}
+                      className={`h-11 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                        currentStatus === 'ABSENT'
+                          ? 'bg-legacy-red text-white border-legacy-red'
+                          : 'bg-white text-legacy-black border-gray-300 hover:bg-red-50'
+                      }`}
+                    >
+                      Absent
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setStudentStatus(student.id, 'LEAVE')}
+                      className={`h-11 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                        currentStatus === 'LEAVE'
+                          ? 'bg-amber-600 text-white border-amber-600'
+                          : 'bg-white text-legacy-black border-gray-300 hover:bg-amber-50'
+                      }`}
+                    >
+                      Leave
+                    </button>
+                  </div>
                 </div>
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );

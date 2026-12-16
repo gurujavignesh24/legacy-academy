@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import axios from 'axios';
 import {
   AlertCircle,
   Award,
@@ -7,6 +8,7 @@ import {
   ClipboardCheck,
   Clock,
   CreditCard,
+  Loader2,
   Medal,
   Megaphone,
   Trophy,
@@ -14,6 +16,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import StatusBadge from '../../components/StatusBadge';
+import api from '../../services/api';
 
 interface ChildDashboardRecord {
   attendancePct: number;
@@ -28,12 +31,13 @@ interface ChildDashboardRecord {
   nextBeltTarget: string;
   nextExamDate: string;
   tournaments: Array<{
+    registrationId: string;
     id: string;
     name: string;
     date: string;
     venue: string;
     categories: string[];
-    defaultApproved: boolean;
+    permissionStatus: 'PENDING' | 'APPROVED' | 'DECLINED';
   }>;
   achievements: Array<{
     id: string;
@@ -44,118 +48,76 @@ interface ChildDashboardRecord {
   }>;
 }
 
-// Phase 4 preview records per linked child (connected to live PostgreSQL API in Phase 7)
-const CHILD_RECORDS: Record<string, ChildDashboardRecord> = {
-  'stu-001': {
-    attendancePct: 92,
-    presentDays: 22,
-    totalSessions: 24,
-    absentDays: 1,
-    leaveDays: 1,
-    feeStatus: 'PAID',
-    monthlyFee: 500,
-    pendingAmount: 0,
-    lastPaidDate: 'Dec 04, 2026',
-    nextBeltTarget: 'Orange Belt',
-    nextExamDate: 'Dec 28, 2026',
-    tournaments: [
-      {
-        id: 'trn-001',
-        name: 'District Open Karate Championship',
-        date: 'Jan 18, 2027',
-        venue: 'Port Stadium Indoor Hall, Visakhapatnam',
-        categories: ['Kata', 'Kumite'],
-        defaultApproved: false,
-      },
-    ],
-    achievements: [
-      {
-        id: 'ach-001',
-        title: 'Gold Medal – Sub-Junior Kata',
-        event: 'Visakhapatnam Invitational Cup',
-        date: 'Oct 2026',
-        medal: 'Gold',
-      },
-      {
-        id: 'ach-002',
-        title: 'Yellow Belt Promotion Certificate',
-        event: 'APIOSSKA Official Grading',
-        date: 'Aug 2026',
-        medal: 'Certified',
-      },
-    ],
-  },
-  'stu-002': {
-    attendancePct: 88,
-    presentDays: 21,
-    totalSessions: 24,
-    absentDays: 2,
-    leaveDays: 1,
-    feeStatus: 'PENDING',
-    monthlyFee: 500,
-    pendingAmount: 500,
-    lastPaidDate: 'Nov 06, 2026',
-    nextBeltTarget: 'Yellow Belt',
-    nextExamDate: 'Dec 28, 2026',
-    tournaments: [
-      {
-        id: 'trn-001',
-        name: 'District Open Karate Championship',
-        date: 'Jan 18, 2027',
-        venue: 'Port Stadium Indoor Hall, Visakhapatnam',
-        categories: ['Kata'],
-        defaultApproved: true,
-      },
-    ],
-    achievements: [
-      {
-        id: 'ach-003',
-        title: 'Best Discipline Award – Beginner Batch',
-        event: 'Legacy Academy Monthly Recognition',
-        date: 'Nov 2026',
-        medal: 'Merit',
-      },
-    ],
-  },
+interface ParentDashboardPayload {
+  childrenData: Record<string, ChildDashboardRecord>;
+  weeklyTimetable: Array<{
+    dayIndex: number;
+    day: string;
+    focus: string;
+    isHoliday: boolean;
+  }>;
+  announcements: Array<{
+    id: string;
+    title: string;
+    date: string;
+    tag: string;
+    message: string;
+  }>;
+}
+
+const EMPTY_CHILD_RECORD: ChildDashboardRecord = {
+  attendancePct: 100,
+  presentDays: 0,
+  totalSessions: 0,
+  absentDays: 0,
+  leaveDays: 0,
+  feeStatus: 'PAID',
+  monthlyFee: 500,
+  pendingAmount: 0,
+  lastPaidDate: 'No confirmed payments yet',
+  nextBeltTarget: 'Next Belt',
+  nextExamDate: 'TBD',
+  tournaments: [],
+  achievements: [],
 };
-
-const WEEKLY_TIMETABLE = [
-  { dayIndex: 1, day: 'Monday', focus: 'Stretching, punches and blocks' },
-  { dayIndex: 2, day: 'Tuesday', focus: 'Kata practice' },
-  { dayIndex: 3, day: 'Wednesday', focus: 'Kata checking' },
-  { dayIndex: 4, day: 'Thursday', focus: 'Kumite practice' },
-  { dayIndex: 5, day: 'Friday', focus: 'Kumite movement checking' },
-  { dayIndex: 6, day: 'Saturday', focus: 'Running, games and warm-up activities' },
-  {
-    dayIndex: 0,
-    day: 'Sunday',
-    focus: 'Holiday (unless a special event is scheduled)',
-    isHoliday: true,
-  },
-];
-
-const ACADEMY_ANNOUNCEMENTS = [
-  {
-    id: 'ann-1',
-    title: 'Belt Exam Practice — Extra Kata Session',
-    date: 'Dec 14, 2026',
-    tag: 'All Batches',
-    message:
-      'Students appearing for the Dec 28 grading should arrive 15 minutes early on Wednesday for Kata checking.',
-  },
-  {
-    id: 'ann-2',
-    title: 'New Year Holiday Notice',
-    date: 'Dec 12, 2026',
-    tag: 'Holiday',
-    message:
-      'The academy will remain closed on January 1, 2027. Regular evening classes resume on January 2.',
-  },
-];
 
 export default function ParentDashboardPage() {
   const { user, selectedChild, selectChild } = useAuth();
-  const [approvedMap, setApprovedMap] = useState<Record<string, boolean>>({});
+  const [dashboard, setDashboard] = useState<ParentDashboardPayload | null>(
+    null
+  );
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [approvingId, setApprovingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    let mounted = true;
+
+    api
+      .get<{ success: boolean } & ParentDashboardPayload>('/dashboard/parent')
+      .then((res) => {
+        if (!mounted) return;
+        setDashboard({
+          childrenData: res.data.childrenData,
+          weeklyTimetable: res.data.weeklyTimetable,
+          announcements: res.data.announcements,
+        });
+      })
+      .catch((err) => {
+        if (!mounted) return;
+        const msg = axios.isAxiosError(err)
+          ? (err.response?.data as { message?: string })?.message
+          : undefined;
+        setError(msg || 'Failed to load family dashboard from server.');
+      })
+      .finally(() => {
+        if (mounted) setLoading(false);
+      });
+
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   if (!selectedChild) {
     return (
@@ -171,24 +133,72 @@ export default function ParentDashboardPage() {
     );
   }
 
-  const record = CHILD_RECORDS[selectedChild.id] || CHILD_RECORDS['stu-001'];
+  if (loading) {
+    return (
+      <div className="bg-white border border-gray-200 rounded-xl p-12 flex items-center justify-center gap-2 text-sm text-legacy-muted">
+        <Loader2 className="w-5 h-5 animate-spin text-legacy-black" />
+        <span>Loading family training records...</span>
+      </div>
+    );
+  }
+
+  if (error || !dashboard) {
+    return (
+      <div
+        role="alert"
+        className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+      >
+        <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-legacy-red" />
+        <span>{error || 'Unable to load dashboard.'}</span>
+      </div>
+    );
+  }
+
+  const record =
+    dashboard.childrenData[selectedChild.id] || EMPTY_CHILD_RECORD;
   const todayDayIndex = new Date().getDay();
 
-  const isTournamentApproved = (
-    tournamentId: string,
-    defaultApproved: boolean
-  ) => {
-    const key = `${selectedChild.id}_${tournamentId}`;
-    return key in approvedMap ? approvedMap[key] : defaultApproved;
-  };
+  const handlePermissionApprove = async (registrationId: string) => {
+    setApprovingId(registrationId);
+    setError('');
 
-  const handlePermissionApprove = (tournamentId: string) => {
-    const key = `${selectedChild.id}_${tournamentId}`;
-    setApprovedMap((prev) => ({ ...prev, [key]: true }));
+    try {
+      await api.patch(
+        `/dashboard/parent/tournaments/${registrationId}/permission`
+      );
+
+      setDashboard((prev) => {
+        if (!prev) return prev;
+        const currentChild = prev.childrenData[selectedChild.id];
+        if (!currentChild) return prev;
+
+        return {
+          ...prev,
+          childrenData: {
+            ...prev.childrenData,
+            [selectedChild.id]: {
+              ...currentChild,
+              tournaments: currentChild.tournaments.map((t) =>
+                t.registrationId === registrationId
+                  ? { ...t, permissionStatus: 'APPROVED' }
+                  : t
+              ),
+            },
+          },
+        };
+      });
+    } catch (err) {
+      const msg = axios.isAxiosError(err)
+        ? (err.response?.data as { message?: string })?.message
+        : undefined;
+      setError(msg || 'Could not approve tournament permission.');
+    } finally {
+      setApprovingId(null);
+    }
   };
 
   const pendingPermissionsCount = record.tournaments.filter(
-    (t) => !isTournamentApproved(t.id, t.defaultApproved)
+    (t) => t.permissionStatus === 'PENDING'
   ).length;
 
   return (
@@ -204,15 +214,18 @@ export default function ParentDashboardPage() {
               {user?.fullName}
             </h1>
             <p className="text-sm text-legacy-muted mt-1">
-              Viewing training records for{' '}
+              Viewing live training records for{' '}
               <strong className="text-legacy-black">
                 {selectedChild.fullName}
               </strong>{' '}
-              (<span className="font-mono text-xs">{selectedChild.studentCode}</span>)
+              (
+              <span className="font-mono text-xs">
+                {selectedChild.studentCode}
+              </span>
+              )
             </p>
           </div>
 
-          {/* Child Profile Switcher */}
           {user?.children && user.children.length > 0 && (
             <div className="space-y-1.5">
               <p className="text-[11px] font-semibold uppercase tracking-wide text-legacy-muted">
@@ -252,7 +265,7 @@ export default function ParentDashboardPage() {
         </div>
       </section>
 
-      {/* Conditional Action Alerts (Pending Fee or Tournament Permission) */}
+      {/* Conditional Action Alerts */}
       {(record.feeStatus !== 'PAID' || pendingPermissionsCount > 0) && (
         <section className="space-y-2.5">
           {record.feeStatus !== 'PAID' && (
@@ -263,7 +276,7 @@ export default function ParentDashboardPage() {
                   Monthly Fee Pending — ₹{record.pendingAmount}
                 </p>
                 <p className="text-red-800/90 mt-0.5">
-                  December monthly fee for {selectedChild.fullName} is pending.
+                  Monthly training fee for {selectedChild.fullName} is pending.
                   Please pay via direct UPI/PhonePe or at the dojo and notify
                   the instructor for confirmation.
                 </p>
@@ -331,7 +344,7 @@ export default function ParentDashboardPage() {
                 Monthly Attendance
               </p>
               <p className="text-xl font-extrabold text-legacy-black tabular-nums mt-1.5">
-                {record.attendancePct}%
+                {record.totalSessions === 0 ? '—' : `${record.attendancePct}%`}
               </p>
             </div>
             <div className="w-10 h-10 rounded-lg bg-green-50 border border-green-100 flex items-center justify-center shrink-0">
@@ -342,23 +355,26 @@ export default function ParentDashboardPage() {
           <div className="mt-3">
             <div className="w-full h-2 rounded-full bg-gray-100 overflow-hidden">
               <div
-                style={{ width: `${record.attendancePct}%` }}
+                style={{
+                  width: `${record.totalSessions === 0 ? 0 : record.attendancePct}%`,
+                }}
                 className="h-full bg-legacy-black rounded-full transition-all"
               />
             </div>
             <p className="text-xs text-legacy-muted mt-2">
-              {record.presentDays}/{record.totalSessions} sessions present •{' '}
-              {record.absentDays} absent • {record.leaveDays} leave
+              {record.totalSessions === 0
+                ? 'No sessions marked this month yet'
+                : `${record.presentDays}/${record.totalSessions} sessions present • ${record.absentDays} absent • ${record.leaveDays} leave`}
             </p>
           </div>
         </div>
 
-        {/* Fee Payment Summary Card */}
+        {/* Monthly Fee Summary Card */}
         <div className="bg-white border border-gray-200 rounded-xl p-5 flex flex-col justify-between">
           <div className="flex items-start justify-between gap-2">
             <div>
               <p className="text-xs font-semibold uppercase tracking-wide text-legacy-muted">
-                Fee Status
+                Monthly Fee Status
               </p>
               <div className="mt-2">
                 <StatusBadge
@@ -396,7 +412,7 @@ export default function ParentDashboardPage() {
 
       {/* Weekly Timetable + Upcoming Tournaments */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        {/* Weekly Training Timetable */}
+        {/* Live Weekly Training Timetable */}
         <div className="lg:col-span-7 bg-white border border-gray-200 rounded-xl p-5">
           <div className="flex items-center justify-between gap-2 mb-4">
             <div>
@@ -411,7 +427,7 @@ export default function ParentDashboardPage() {
           </div>
 
           <div className="divide-y divide-gray-100">
-            {WEEKLY_TIMETABLE.map((slot) => {
+            {dashboard.weeklyTimetable.map((slot) => {
               const isToday = slot.dayIndex === todayDayIndex;
               return (
                 <div
@@ -434,7 +450,9 @@ export default function ParentDashboardPage() {
                     </span>
                     <span
                       className={`text-sm ${
-                        isToday ? 'text-gray-100 font-medium' : 'text-legacy-muted'
+                        isToday
+                          ? 'text-gray-100 font-medium'
+                          : 'text-legacy-muted'
                       }`}
                     >
                       {slot.focus}
@@ -451,7 +469,7 @@ export default function ParentDashboardPage() {
           </div>
         </div>
 
-        {/* Upcoming Tournaments & Parent Permission */}
+        {/* Upcoming Tournaments & Live Parent Permission */}
         <div className="lg:col-span-5 bg-white border border-gray-200 rounded-xl p-5 flex flex-col">
           <div className="flex items-center justify-between gap-2 mb-4">
             <h2 className="text-base font-bold text-legacy-black">
@@ -460,55 +478,64 @@ export default function ParentDashboardPage() {
             <Trophy className="w-5 h-5 text-legacy-black shrink-0" />
           </div>
 
-          <div className="space-y-3 flex-1">
-            {record.tournaments.map((tournament) => {
-              const approved = isTournamentApproved(
-                tournament.id,
-                tournament.defaultApproved
-              );
-              return (
-                <div
-                  key={tournament.id}
-                  className="p-4 rounded-xl border border-gray-200 bg-gray-50/80 space-y-3"
-                >
-                  <div>
-                    <p className="text-sm font-bold text-legacy-black">
-                      {tournament.name}
-                    </p>
-                    <p className="text-xs text-legacy-muted mt-1">
-                      {tournament.date} • {tournament.venue}
-                    </p>
-                  </div>
+          {record.tournaments.length === 0 ? (
+            <p className="text-xs text-legacy-muted py-6 text-center">
+              No tournament registrations for {selectedChild.fullName} right
+              now.
+            </p>
+          ) : (
+            <div className="space-y-3 flex-1">
+              {record.tournaments.map((tournament) => {
+                const approved = tournament.permissionStatus === 'APPROVED';
+                return (
+                  <div
+                    key={tournament.registrationId}
+                    className="p-4 rounded-xl border border-gray-200 bg-gray-50/80 space-y-3"
+                  >
+                    <div>
+                      <p className="text-sm font-bold text-legacy-black">
+                        {tournament.name}
+                      </p>
+                      <p className="text-xs text-legacy-muted mt-1">
+                        {tournament.date} • {tournament.venue}
+                      </p>
+                    </div>
 
-                  <div className="flex flex-wrap gap-1.5">
-                    {tournament.categories.map((cat) => (
-                      <StatusBadge key={cat} label={cat} variant="dark" />
-                    ))}
-                  </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {tournament.categories.map((cat) => (
+                        <StatusBadge key={cat} label={cat} variant="dark" />
+                      ))}
+                    </div>
 
-                  <div className="pt-2 border-t border-gray-200">
-                    {approved ? (
-                      <div className="flex items-center gap-2 text-xs font-semibold text-green-700">
-                        <CheckCircle2 className="w-4 h-4 shrink-0" />
-                        <span>
-                          Parent Participation Permission Approved for{' '}
-                          {selectedChild.fullName}
-                        </span>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => handlePermissionApprove(tournament.id)}
-                        className="w-full h-10 rounded-lg bg-legacy-red text-white text-xs font-semibold hover:bg-legacy-red-hover transition-colors cursor-pointer"
-                      >
-                        Approve Participation Permission
-                      </button>
-                    )}
+                    <div className="pt-2 border-t border-gray-200">
+                      {approved ? (
+                        <div className="flex items-center gap-2 text-xs font-semibold text-green-700">
+                          <CheckCircle2 className="w-4 h-4 shrink-0" />
+                          <span>
+                            Parent Participation Permission Approved for{' '}
+                            {selectedChild.fullName}
+                          </span>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={approvingId === tournament.registrationId}
+                          onClick={() =>
+                            handlePermissionApprove(tournament.registrationId)
+                          }
+                          className="w-full h-10 rounded-lg bg-legacy-red text-white text-xs font-semibold hover:bg-legacy-red-hover disabled:opacity-60 transition-colors cursor-pointer"
+                        >
+                          {approvingId === tournament.registrationId
+                            ? 'Saving Approval...'
+                            : 'Approve Participation Permission'}
+                        </button>
+                      )}
+                    </div>
                   </div>
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       </section>
 
@@ -523,27 +550,33 @@ export default function ParentDashboardPage() {
             <Megaphone className="w-5 h-5 text-legacy-muted shrink-0" />
           </div>
 
-          <div className="space-y-3">
-            {ACADEMY_ANNOUNCEMENTS.map((notice) => (
-              <div
-                key={notice.id}
-                className="p-3.5 rounded-lg border border-gray-200 bg-gray-50/70"
-              >
-                <div className="flex items-center justify-between gap-2 mb-1">
-                  <p className="text-sm font-semibold text-legacy-black">
-                    {notice.title}
+          {dashboard.announcements.length === 0 ? (
+            <p className="text-xs text-legacy-muted py-4">
+              No academy notices right now.
+            </p>
+          ) : (
+            <div className="space-y-3">
+              {dashboard.announcements.map((notice) => (
+                <div
+                  key={notice.id}
+                  className="p-3.5 rounded-lg border border-gray-200 bg-gray-50/70"
+                >
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <p className="text-sm font-semibold text-legacy-black">
+                      {notice.title}
+                    </p>
+                    <StatusBadge label={notice.tag} variant="neutral" />
+                  </div>
+                  <p className="text-xs text-legacy-muted leading-relaxed">
+                    {notice.message}
                   </p>
-                  <StatusBadge label={notice.tag} variant="neutral" />
+                  <p className="text-[11px] font-medium text-gray-400 mt-2">
+                    {notice.date}
+                  </p>
                 </div>
-                <p className="text-xs text-legacy-muted leading-relaxed">
-                  {notice.message}
-                </p>
-                <p className="text-[11px] font-medium text-gray-400 mt-2">
-                  {notice.date}
-                </p>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Achievements & Certificates */}
@@ -555,27 +588,34 @@ export default function ParentDashboardPage() {
             <Medal className="w-5 h-5 text-legacy-red shrink-0" />
           </div>
 
-          <div className="space-y-3">
-            {record.achievements.map((item) => (
-              <div
-                key={item.id}
-                className="p-3.5 rounded-lg border border-gray-200 bg-gray-50/70 flex items-start justify-between gap-3"
-              >
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold text-legacy-black">
-                    {item.title}
-                  </p>
-                  <p className="text-xs text-legacy-muted mt-0.5">
-                    {item.event} • {item.date}
-                  </p>
+          {record.achievements.length === 0 ? (
+            <p className="text-xs text-legacy-muted py-4">
+              Medals and official belt promotion certificates for{' '}
+              {selectedChild.fullName} will appear here once recorded.
+            </p>
+          ) : (
+            <div className="space-y-3">
+              {record.achievements.map((item) => (
+                <div
+                  key={item.id}
+                  className="p-3.5 rounded-lg border border-gray-200 bg-gray-50/70 flex items-start justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-legacy-black">
+                      {item.title}
+                    </p>
+                    <p className="text-xs text-legacy-muted mt-0.5">
+                      {item.event} • {item.date}
+                    </p>
+                  </div>
+                  <StatusBadge
+                    label={item.medal}
+                    variant={item.medal === 'Gold' ? 'warning' : 'success'}
+                  />
                 </div>
-                <StatusBadge
-                  label={item.medal}
-                  variant={item.medal === 'Gold' ? 'warning' : 'success'}
-                />
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       </section>
     </div>

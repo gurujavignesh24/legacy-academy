@@ -1,36 +1,54 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
 import { Link } from 'react-router-dom';
+import axios from 'axios';
 import {
   AlertCircle,
   CheckCircle2,
+  Loader2,
   RotateCcw,
   Upload,
   UserPlus,
   Users,
 } from 'lucide-react';
-import { ACADEMY_BATCHES, BELT_LEVELS } from '../../types/academy.types';
-import type { BeltLevel, StudentRecord } from '../../types/academy.types';
-import {
-  generateNextStudentCode,
-  getPreviewStudents,
-  savePreviewStudents,
-} from '../../utils/previewStore';
+import api from '../../services/api';
+import { BELT_LEVELS } from '../../types/academy.types';
+import type {
+  BatchOption,
+  BeltLevel,
+  ExistingParentOption,
+} from '../../types/academy.types';
+
+interface AdmittedResult {
+  studentCode: string;
+  fullName: string;
+  beltLevel: string;
+  batchName: string;
+  parentName: string;
+  parentPhone: string;
+  parentAccountCreated: boolean;
+  defaultParentPassword?: string;
+}
 
 export default function AdmissionsPage() {
-  const [students, setStudents] = useState<StudentRecord[]>(() =>
-    getPreviewStudents()
+  const [batches, setBatches] = useState<BatchOption[]>([]);
+  const [existingParents, setExistingParents] = useState<ExistingParentOption[]>(
+    []
   );
+  const [nextStudentCode, setNextStudentCode] = useState('Loading...');
+  const [loadingOptions, setLoadingOptions] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
 
   // Student fields
   const [fullName, setFullName] = useState('');
   const [dateOfBirth, setDateOfBirth] = useState('');
   const [gender, setGender] = useState<'Male' | 'Female' | 'Other'>('Male');
   const [beltLevel, setBeltLevel] = useState<BeltLevel>('White Belt');
-  const [batchName, setBatchName] = useState(ACADEMY_BATCHES[0]);
+  const [batchId, setBatchId] = useState('');
   const [admissionDate, setAdmissionDate] = useState(
     new Date().toISOString().split('T')[0]
   );
+  const [monthlyFee, setMonthlyFee] = useState('500');
   const [address, setAddress] = useState('');
   const [emergencyContact, setEmergencyContact] = useState('');
   const [medicalNotes, setMedicalNotes] = useState('');
@@ -43,26 +61,38 @@ export default function AdmissionsPage() {
 
   // Feedback state
   const [error, setError] = useState('');
-  const [admittedStudent, setAdmittedStudent] = useState<StudentRecord | null>(
+  const [admittedStudent, setAdmittedStudent] = useState<AdmittedResult | null>(
     null
   );
 
-  const nextStudentCode = generateNextStudentCode(students);
+  const fetchFormOptions = () => {
+    setLoadingOptions(true);
+    api
+      .get<{
+        success: boolean;
+        nextStudentCode: string;
+        batches: BatchOption[];
+        parents: ExistingParentOption[];
+      }>('/students/form-options')
+      .then((res) => {
+        setNextStudentCode(res.data.nextStudentCode);
+        setBatches(res.data.batches);
+        setExistingParents(res.data.parents);
+        if (res.data.batches.length > 0) {
+          setBatchId((prev) => prev || res.data.batches[0].id);
+        }
+      })
+      .catch(() => {
+        setError('Could not load batches and parent list from server.');
+      })
+      .finally(() => {
+        setLoadingOptions(false);
+      });
+  };
 
-  // Extract unique existing parents for one-click sibling linking
-  const existingParents = Array.from(
-    new Map(
-      students.map((s) => [
-        s.parentPhone,
-        {
-          name: s.parentName,
-          phone: s.parentPhone,
-          email: s.parentEmail,
-          address: s.address,
-        },
-      ])
-    ).values()
-  );
+  useEffect(() => {
+    fetchFormOptions();
+  }, []);
 
   const handleSelectExistingParent = (phone: string) => {
     const found = existingParents.find((p) => p.phone === phone);
@@ -70,7 +100,7 @@ export default function AdmissionsPage() {
     setParentName(found.name);
     setParentPhone(found.phone);
     setParentEmail(found.email);
-    if (!address) setAddress(found.address);
+    if (!address && found.address) setAddress(found.address);
   };
 
   const handlePhotoUpload = (e: ChangeEvent<HTMLInputElement>) => {
@@ -94,8 +124,9 @@ export default function AdmissionsPage() {
     setDateOfBirth('');
     setGender('Male');
     setBeltLevel('White Belt');
-    setBatchName(ACADEMY_BATCHES[0]);
+    if (batches.length > 0) setBatchId(batches[0].id);
     setAdmissionDate(new Date().toISOString().split('T')[0]);
+    setMonthlyFee('500');
     setAddress('');
     setEmergencyContact('');
     setMedicalNotes('');
@@ -105,15 +136,22 @@ export default function AdmissionsPage() {
     setParentEmail('');
     setError('');
     setAdmittedStudent(null);
+    fetchFormOptions();
   };
 
-  const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError('');
 
-    if (!fullName.trim() || !dateOfBirth || !parentName.trim() || !parentPhone.trim()) {
+    if (
+      !fullName.trim() ||
+      !dateOfBirth ||
+      !batchId ||
+      !parentName.trim() ||
+      !parentPhone.trim()
+    ) {
       setError(
-        'Please complete all required fields: Student Name, DOB, Parent Name, and Parent Mobile.'
+        'Please complete all required fields: Student Name, DOB, Batch, Parent Name, and Parent Mobile.'
       );
       return;
     }
@@ -123,31 +161,50 @@ export default function AdmissionsPage() {
       return;
     }
 
-    const newRecord: StudentRecord = {
-      id: `stu-${Date.now()}`,
-      studentCode: nextStudentCode,
-      fullName: fullName.trim(),
-      dateOfBirth,
-      gender,
-      beltLevel,
-      batchName,
-      admissionDate,
-      parentName: parentName.trim(),
-      parentPhone: parentPhone.trim(),
-      parentEmail: parentEmail.trim() || 'Not provided',
-      emergencyContact: emergencyContact.trim() || parentPhone.trim(),
-      address: address.trim() || 'Visakhapatnam',
-      medicalNotes: medicalNotes.trim() || 'None',
-      photoUrl: photoPreview || undefined,
-      status: 'ACTIVE',
-      feeStatus: 'PENDING',
-      monthlyAttendancePct: 100,
-    };
+    setSubmitting(true);
+    try {
+      const response = await api.post<{
+        success: boolean;
+        parentAccountCreated: boolean;
+        defaultParentPassword?: string;
+        student: {
+          studentCode: string;
+          fullName: string;
+          beltLevel: string;
+          batchName: string;
+          parentName: string;
+          parentPhone: string;
+        };
+      }>('/students', {
+        fullName: fullName.trim(),
+        dateOfBirth,
+        gender,
+        beltLevel,
+        batchId,
+        admissionDate,
+        monthlyFee: Number(monthlyFee) || 0,
+        parentName: parentName.trim(),
+        parentPhone: parentPhone.trim(),
+        parentEmail: parentEmail.trim(),
+        emergencyContact: emergencyContact.trim(),
+        address: address.trim(),
+        medicalNotes: medicalNotes.trim(),
+        photoUrl: photoPreview || undefined,
+      });
 
-    const updatedList = [newRecord, ...students];
-    savePreviewStudents(updatedList);
-    setStudents(updatedList);
-    setAdmittedStudent(newRecord);
+      setAdmittedStudent({
+        ...response.data.student,
+        parentAccountCreated: response.data.parentAccountCreated,
+        defaultParentPassword: response.data.defaultParentPassword,
+      });
+    } catch (err) {
+      const msg = axios.isAxiosError(err)
+        ? (err.response?.data as { message?: string })?.message
+        : undefined;
+      setError(msg || 'Failed to save admission to database.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   if (admittedStudent) {
@@ -158,7 +215,7 @@ export default function AdmissionsPage() {
         </div>
         <div>
           <h2 className="text-xl font-extrabold text-legacy-black">
-            Student Admission Recorded
+            Saved to PostgreSQL Database
           </h2>
           <p className="text-sm text-legacy-muted mt-1">
             <strong>{admittedStudent.fullName}</strong> has been registered with
@@ -185,6 +242,18 @@ export default function AdmissionsPage() {
               {admittedStudent.parentName} ({admittedStudent.parentPhone})
             </strong>
           </p>
+          {admittedStudent.parentAccountCreated && (
+            <div className="mt-2 pt-2 border-t border-gray-200 text-xs text-green-800">
+              <p className="font-bold">New Parent Portal Account Created</p>
+              <p>
+                Login ID: <span className="font-mono">{admittedStudent.parentPhone}</span>{' '}
+                • Initial Password:{' '}
+                <span className="font-mono font-bold">
+                  {admittedStudent.defaultParentPassword}
+                </span>
+              </p>
+            </div>
+          )}
         </div>
 
         <div className="flex flex-col sm:flex-row gap-3">
@@ -216,7 +285,7 @@ export default function AdmissionsPage() {
             New Student Admission
           </h2>
           <p className="text-sm text-legacy-muted">
-            Auto-generated Student ID:{' '}
+            Next Student ID:{' '}
             <span className="font-mono font-bold text-legacy-black">
               {nextStudentCode}
             </span>
@@ -234,262 +303,293 @@ export default function AdmissionsPage() {
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="space-y-5">
-        {/* Section 1: Student Details */}
-        <section className="bg-white border border-gray-200 rounded-xl p-5 sm:p-6 space-y-4">
-          <h3 className="text-base font-bold text-legacy-black border-b border-gray-100 pb-3">
-            1. Student Information
-          </h3>
-
-          {/* Photo Upload Row */}
-          <div className="flex items-center gap-4">
-            {photoPreview ? (
-              <img
-                src={photoPreview}
-                alt="Student preview"
-                className="w-16 h-16 rounded-full object-cover border-2 border-legacy-black"
-              />
-            ) : (
-              <div className="w-16 h-16 rounded-full bg-gray-100 border border-dashed border-gray-300 flex items-center justify-center text-xs text-legacy-muted">
-                Photo
-              </div>
-            )}
-            <div>
-              <label className="inline-flex items-center gap-2 h-9 px-3.5 rounded-lg border border-gray-300 bg-white text-xs font-semibold text-legacy-black hover:bg-gray-50 cursor-pointer">
-                <Upload className="w-3.5 h-3.5" />
-                <span>Upload Student Photo</span>
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={handlePhotoUpload}
-                  className="hidden"
-                />
-              </label>
-              <p className="text-[11px] text-legacy-muted mt-1">
-                Optional passport photo (JPG/PNG, max 2 MB)
-              </p>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-legacy-black mb-1.5">
-                Student Full Name *
-              </label>
-              <input
-                type="text"
-                required
-                placeholder="e.g., Sai Pranav"
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                className="w-full h-11 px-3.5 rounded-lg border border-gray-300 text-sm focus:outline-none focus:border-legacy-black"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-legacy-black mb-1.5">
-                Date of Birth *
-              </label>
-              <input
-                type="date"
-                required
-                value={dateOfBirth}
-                onChange={(e) => setDateOfBirth(e.target.value)}
-                className="w-full h-11 px-3.5 rounded-lg border border-gray-300 text-sm focus:outline-none focus:border-legacy-black"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-legacy-black mb-1.5">
-                Gender *
-              </label>
-              <select
-                value={gender}
-                onChange={(e) =>
-                  setGender(e.target.value as 'Male' | 'Female' | 'Other')
-                }
-                className="w-full h-11 px-3 rounded-lg border border-gray-300 bg-white text-sm focus:outline-none focus:border-legacy-black"
-              >
-                <option value="Male">Male</option>
-                <option value="Female">Female</option>
-                <option value="Other">Other</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-legacy-black mb-1.5">
-                Admission Date *
-              </label>
-              <input
-                type="date"
-                required
-                value={admissionDate}
-                onChange={(e) => setAdmissionDate(e.target.value)}
-                className="w-full h-11 px-3.5 rounded-lg border border-gray-300 text-sm focus:outline-none focus:border-legacy-black"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-legacy-black mb-1.5">
-                Current Belt Level *
-              </label>
-              <select
-                value={beltLevel}
-                onChange={(e) => setBeltLevel(e.target.value as BeltLevel)}
-                className="w-full h-11 px-3 rounded-lg border border-gray-300 bg-white text-sm focus:outline-none focus:border-legacy-black"
-              >
-                {BELT_LEVELS.map((belt) => (
-                  <option key={belt} value={belt}>
-                    {belt}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-legacy-black mb-1.5">
-                Assigned Batch *
-              </label>
-              <select
-                value={batchName}
-                onChange={(e) => setBatchName(e.target.value)}
-                className="w-full h-11 px-3 rounded-lg border border-gray-300 bg-white text-sm focus:outline-none focus:border-legacy-black"
-              >
-                {ACADEMY_BATCHES.map((batch) => (
-                  <option key={batch} value={batch}>
-                    {batch}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-        </section>
-
-        {/* Section 2: Parent / Combined Family Account */}
-        <section className="bg-white border border-gray-200 rounded-xl p-5 sm:p-6 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-gray-100 pb-3">
-            <h3 className="text-base font-bold text-legacy-black">
-              2. Parent / Family Account Linking
-            </h3>
-            <select
-              aria-label="Link to an existing parent account"
-              defaultValue=""
-              onChange={(e) => handleSelectExistingParent(e.target.value)}
-              className="h-9 px-3 rounded-lg border border-gray-300 bg-gray-50 text-xs font-medium text-legacy-black focus:outline-none focus:border-legacy-black"
-            >
-              <option value="">Link sibling to existing parent (optional)...</option>
-              {existingParents.map((parent) => (
-                <option key={parent.phone} value={parent.phone}>
-                  {parent.name} ({parent.phone})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-legacy-black mb-1.5">
-                Parent / Guardian Full Name *
-              </label>
-              <input
-                type="text"
-                required
-                placeholder="e.g., Srinivas Rao"
-                value={parentName}
-                onChange={(e) => setParentName(e.target.value)}
-                className="w-full h-11 px-3.5 rounded-lg border border-gray-300 text-sm focus:outline-none focus:border-legacy-black"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-legacy-black mb-1.5">
-                Parent Mobile Number (Login ID) *
-              </label>
-              <input
-                type="tel"
-                required
-                maxLength={10}
-                placeholder="10-digit mobile number"
-                value={parentPhone}
-                onChange={(e) => setParentPhone(e.target.value)}
-                className="w-full h-11 px-3.5 rounded-lg border border-gray-300 text-sm focus:outline-none focus:border-legacy-black"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-legacy-black mb-1.5">
-                Parent Email Address
-              </label>
-              <input
-                type="email"
-                placeholder="parent@example.com"
-                value={parentEmail}
-                onChange={(e) => setParentEmail(e.target.value)}
-                className="w-full h-11 px-3.5 rounded-lg border border-gray-300 text-sm focus:outline-none focus:border-legacy-black"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-legacy-black mb-1.5">
-                Emergency Contact Number
-              </label>
-              <input
-                type="tel"
-                maxLength={10}
-                placeholder="Alternate contact number"
-                value={emergencyContact}
-                onChange={(e) => setEmergencyContact(e.target.value)}
-                className="w-full h-11 px-3.5 rounded-lg border border-gray-300 text-sm focus:outline-none focus:border-legacy-black"
-              />
-            </div>
-
-            <div className="sm:col-span-2">
-              <label className="block text-xs font-semibold text-legacy-black mb-1.5">
-                Residential Address
-              </label>
-              <input
-                type="text"
-                placeholder="Area, street, Visakhapatnam"
-                value={address}
-                onChange={(e) => setAddress(e.target.value)}
-                className="w-full h-11 px-3.5 rounded-lg border border-gray-300 text-sm focus:outline-none focus:border-legacy-black"
-              />
-            </div>
-
-            <div className="sm:col-span-2">
-              <label className="block text-xs font-semibold text-legacy-black mb-1.5">
-                Medical Conditions / Allergies (Optional)
-              </label>
-              <textarea
-                rows={2}
-                placeholder="Asthma, knee injury, allergies, or leave blank if none"
-                value={medicalNotes}
-                onChange={(e) => setMedicalNotes(e.target.value)}
-                className="w-full p-3 rounded-lg border border-gray-300 text-sm focus:outline-none focus:border-legacy-black"
-              />
-            </div>
-          </div>
-        </section>
-
-        {/* Form Actions */}
-        <div className="flex flex-col sm:flex-row justify-end gap-3">
-          <button
-            type="button"
-            onClick={resetForm}
-            className="h-11 px-5 rounded-lg border border-gray-300 bg-white text-sm font-semibold text-legacy-black inline-flex items-center justify-center gap-2 hover:bg-gray-50 cursor-pointer"
-          >
-            <RotateCcw className="w-4 h-4" />
-            <span>Reset Form</span>
-          </button>
-          <button
-            type="submit"
-            className="h-11 px-6 rounded-lg bg-legacy-red text-white text-sm font-semibold inline-flex items-center justify-center gap-2 hover:bg-legacy-red-hover transition-colors cursor-pointer"
-          >
-            <UserPlus className="w-4 h-4" />
-            <span>Complete Admission</span>
-          </button>
+      {loadingOptions ? (
+        <div className="bg-white border border-gray-200 rounded-xl p-10 flex items-center justify-center gap-2 text-sm text-legacy-muted">
+          <Loader2 className="w-5 h-5 animate-spin text-legacy-black" />
+          <span>Loading batches and existing parents...</span>
         </div>
-      </form>
+      ) : (
+        <form onSubmit={handleSubmit} className="space-y-5">
+          {/* Section 1: Student Details */}
+          <section className="bg-white border border-gray-200 rounded-xl p-5 sm:p-6 space-y-4">
+            <h3 className="text-base font-bold text-legacy-black border-b border-gray-100 pb-3">
+              1. Student Information
+            </h3>
+
+            <div className="flex items-center gap-4">
+              {photoPreview ? (
+                <img
+                  src={photoPreview}
+                  alt="Student preview"
+                  className="w-16 h-16 rounded-full object-cover border-2 border-legacy-black"
+                />
+              ) : (
+                <div className="w-16 h-16 rounded-full bg-gray-100 border border-dashed border-gray-300 flex items-center justify-center text-xs text-legacy-muted">
+                  Photo
+                </div>
+              )}
+              <div>
+                <label className="inline-flex items-center gap-2 h-9 px-3.5 rounded-lg border border-gray-300 bg-white text-xs font-semibold text-legacy-black hover:bg-gray-50 cursor-pointer">
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Upload Student Photo</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handlePhotoUpload}
+                    className="hidden"
+                  />
+                </label>
+                <p className="text-[11px] text-legacy-muted mt-1">
+                  Optional passport photo (JPG/PNG, max 2 MB)
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-legacy-black mb-1.5">
+                  Student Full Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g., Sai Pranav"
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  className="w-full h-11 px-3.5 rounded-lg border border-gray-300 text-sm focus:outline-none focus:border-legacy-black"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-legacy-black mb-1.5">
+                  Date of Birth *
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={dateOfBirth}
+                  onChange={(e) => setDateOfBirth(e.target.value)}
+                  className="w-full h-11 px-3.5 rounded-lg border border-gray-300 text-sm focus:outline-none focus:border-legacy-black"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-legacy-black mb-1.5">
+                  Gender *
+                </label>
+                <select
+                  value={gender}
+                  onChange={(e) =>
+                    setGender(e.target.value as 'Male' | 'Female' | 'Other')
+                  }
+                  className="w-full h-11 px-3 rounded-lg border border-gray-300 bg-white text-sm focus:outline-none focus:border-legacy-black"
+                >
+                  <option value="Male">Male</option>
+                  <option value="Female">Female</option>
+                  <option value="Other">Other</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-legacy-black mb-1.5">
+                  Admission Date *
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={admissionDate}
+                  onChange={(e) => setAdmissionDate(e.target.value)}
+                  className="w-full h-11 px-3.5 rounded-lg border border-gray-300 text-sm focus:outline-none focus:border-legacy-black"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-legacy-black mb-1.5">
+                  Current Belt Level *
+                </label>
+                <select
+                  value={beltLevel}
+                  onChange={(e) => setBeltLevel(e.target.value as BeltLevel)}
+                  className="w-full h-11 px-3 rounded-lg border border-gray-300 bg-white text-sm focus:outline-none focus:border-legacy-black"
+                >
+                  {BELT_LEVELS.map((belt) => (
+                    <option key={belt} value={belt}>
+                      {belt}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-legacy-black mb-1.5">
+                  Assigned Batch *
+                </label>
+                <select
+                  value={batchId}
+                  onChange={(e) => setBatchId(e.target.value)}
+                  className="w-full h-11 px-3 rounded-lg border border-gray-300 bg-white text-sm focus:outline-none focus:border-legacy-black"
+                >
+                  {batches.map((batch) => (
+                    <option key={batch.id} value={batch.id}>
+                      {batch.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-legacy-black mb-1.5">
+                  First Month Fee (₹)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  value={monthlyFee}
+                  onChange={(e) => setMonthlyFee(e.target.value)}
+                  className="w-full h-11 px-3.5 rounded-lg border border-gray-300 text-sm focus:outline-none focus:border-legacy-black"
+                />
+              </div>
+            </div>
+          </section>
+
+          {/* Section 2: Parent / Combined Family Account */}
+          <section className="bg-white border border-gray-200 rounded-xl p-5 sm:p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-gray-100 pb-3">
+              <h3 className="text-base font-bold text-legacy-black">
+                2. Parent / Family Account Linking
+              </h3>
+              <select
+                aria-label="Link to an existing parent account"
+                defaultValue=""
+                onChange={(e) => handleSelectExistingParent(e.target.value)}
+                className="h-9 px-3 rounded-lg border border-gray-300 bg-gray-50 text-xs font-medium text-legacy-black focus:outline-none focus:border-legacy-black"
+              >
+                <option value="">
+                  Link sibling to existing parent (optional)...
+                </option>
+                {existingParents.map((parent) => (
+                  <option key={parent.id} value={parent.phone}>
+                    {parent.name} ({parent.phone})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-legacy-black mb-1.5">
+                  Parent / Guardian Full Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g., Srinivas Rao"
+                  value={parentName}
+                  onChange={(e) => setParentName(e.target.value)}
+                  className="w-full h-11 px-3.5 rounded-lg border border-gray-300 text-sm focus:outline-none focus:border-legacy-black"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-legacy-black mb-1.5">
+                  Parent Mobile Number (Login ID) *
+                </label>
+                <input
+                  type="tel"
+                  required
+                  maxLength={10}
+                  placeholder="10-digit mobile number"
+                  value={parentPhone}
+                  onChange={(e) => setParentPhone(e.target.value)}
+                  className="w-full h-11 px-3.5 rounded-lg border border-gray-300 text-sm focus:outline-none focus:border-legacy-black"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-legacy-black mb-1.5">
+                  Parent Email Address
+                </label>
+                <input
+                  type="email"
+                  placeholder="parent@example.com"
+                  value={parentEmail}
+                  onChange={(e) => setParentEmail(e.target.value)}
+                  className="w-full h-11 px-3.5 rounded-lg border border-gray-300 text-sm focus:outline-none focus:border-legacy-black"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-legacy-black mb-1.5">
+                  Emergency Contact Number
+                </label>
+                <input
+                  type="tel"
+                  maxLength={10}
+                  placeholder="Alternate contact number"
+                  value={emergencyContact}
+                  onChange={(e) => setEmergencyContact(e.target.value)}
+                  className="w-full h-11 px-3.5 rounded-lg border border-gray-300 text-sm focus:outline-none focus:border-legacy-black"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold text-legacy-black mb-1.5">
+                  Residential Address
+                </label>
+                <input
+                  type="text"
+                  placeholder="Area, street, Visakhapatnam"
+                  value={address}
+                  onChange={(e) => setAddress(e.target.value)}
+                  className="w-full h-11 px-3.5 rounded-lg border border-gray-300 text-sm focus:outline-none focus:border-legacy-black"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold text-legacy-black mb-1.5">
+                  Medical Conditions / Allergies (Optional)
+                </label>
+                <textarea
+                  rows={2}
+                  placeholder="Asthma, knee injury, allergies, or leave blank if none"
+                  value={medicalNotes}
+                  onChange={(e) => setMedicalNotes(e.target.value)}
+                  className="w-full p-3 rounded-lg border border-gray-300 text-sm focus:outline-none focus:border-legacy-black"
+                />
+              </div>
+            </div>
+          </section>
+
+          {/* Form Actions */}
+          <div className="flex flex-col sm:flex-row justify-end gap-3">
+            <button
+              type="button"
+              onClick={resetForm}
+              className="h-11 px-5 rounded-lg border border-gray-300 bg-white text-sm font-semibold text-legacy-black inline-flex items-center justify-center gap-2 hover:bg-gray-50 cursor-pointer"
+            >
+              <RotateCcw className="w-4 h-4" />
+              <span>Reset Form</span>
+            </button>
+            <button
+              type="submit"
+              disabled={submitting}
+              className="h-11 px-6 rounded-lg bg-legacy-red text-white text-sm font-semibold inline-flex items-center justify-center gap-2 hover:bg-legacy-red-hover disabled:opacity-60 transition-colors cursor-pointer"
+            >
+              {submitting ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Saving Admission...</span>
+                </>
+              ) : (
+                <>
+                  <UserPlus className="w-4 h-4" />
+                  <span>Complete Admission</span>
+                </>
+              )}
+            </button>
+          </div>
+        </form>
+      )}
     </div>
   );
 }

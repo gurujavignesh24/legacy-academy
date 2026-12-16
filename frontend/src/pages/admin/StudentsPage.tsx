@@ -1,10 +1,13 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import axios from 'axios';
 import {
+  AlertCircle,
   Award,
   ClipboardCheck,
   CreditCard,
   Eye,
+  Loader2,
   Mail,
   Medal,
   Phone,
@@ -16,12 +19,9 @@ import {
   X,
 } from 'lucide-react';
 import StatusBadge from '../../components/StatusBadge';
-import { ACADEMY_BATCHES, BELT_LEVELS } from '../../types/academy.types';
-import type { StudentRecord } from '../../types/academy.types';
-import {
-  getPreviewStudents,
-  savePreviewStudents,
-} from '../../utils/previewStore';
+import api from '../../services/api';
+import { BELT_LEVELS } from '../../types/academy.types';
+import type { BatchOption, StudentRecord } from '../../types/academy.types';
 
 type ProfileTab =
   | 'personal'
@@ -32,9 +32,12 @@ type ProfileTab =
   | 'achievements';
 
 export default function StudentsPage() {
-  const [students, setStudents] = useState<StudentRecord[]>(() =>
-    getPreviewStudents()
-  );
+  const [students, setStudents] = useState<StudentRecord[]>([]);
+  const [batches, setBatches] = useState<BatchOption[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [updatingStatusId, setUpdatingStatusId] = useState<string | null>(null);
+
   const [searchQuery, setSearchQuery] = useState('');
   const [batchFilter, setBatchFilter] = useState('ALL');
   const [beltFilter, setBeltFilter] = useState('ALL');
@@ -45,6 +48,37 @@ export default function StudentsPage() {
     null
   );
   const [activeTab, setActiveTab] = useState<ProfileTab>('personal');
+
+  useEffect(() => {
+    let mounted = true;
+
+    api
+      .get<{
+        success: boolean;
+        students: StudentRecord[];
+        batches: BatchOption[];
+      }>('/students')
+      .then((response) => {
+        if (!mounted) return;
+        setStudents(response.data.students);
+        setBatches(response.data.batches);
+        setError('');
+      })
+      .catch((err) => {
+        if (!mounted) return;
+        const msg = axios.isAxiosError(err)
+          ? (err.response?.data as { message?: string })?.message
+          : undefined;
+        setError(msg || 'Failed to load students from server.');
+      })
+      .finally(() => {
+        if (mounted) setLoading(false);
+      });
+
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   const filteredStudents = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
@@ -57,7 +91,7 @@ export default function StudentsPage() {
         student.parentPhone.includes(query);
 
       const matchesBatch =
-        batchFilter === 'ALL' || student.batchName === batchFilter;
+        batchFilter === 'ALL' || student.batchId === batchFilter;
       const matchesBelt =
         beltFilter === 'ALL' || student.beltLevel === beltFilter;
       const matchesStatus =
@@ -72,20 +106,26 @@ export default function StudentsPage() {
     [students, selectedStudentId]
   );
 
-  const toggleStudentStatus = (studentId: string) => {
-    const updated = students.map((student) =>
-      student.id === studentId
-        ? {
-            ...student,
-            status:
-              student.status === 'ACTIVE'
-                ? ('INACTIVE' as const)
-                : ('ACTIVE' as const),
-          }
-        : student
-    );
-    setStudents(updated);
-    savePreviewStudents(updated);
+  const toggleStudentStatus = async (student: StudentRecord) => {
+    const nextStatus = student.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
+    setUpdatingStatusId(student.id);
+    setError('');
+
+    try {
+      await api.patch(`/students/${student.id}/status`, { status: nextStatus });
+      setStudents((prev) =>
+        prev.map((s) =>
+          s.id === student.id ? { ...s, status: nextStatus } : s
+        )
+      );
+    } catch (err) {
+      const msg = axios.isAxiosError(err)
+        ? (err.response?.data as { message?: string })?.message
+        : undefined;
+      setError(msg || 'Unable to update student status.');
+    } finally {
+      setUpdatingStatusId(null);
+    }
   };
 
   const openProfile = (studentId: string) => {
@@ -108,8 +148,9 @@ export default function StudentsPage() {
             Student Directory
           </h2>
           <p className="text-sm text-legacy-muted">
-            Showing {filteredStudents.length} of {students.length} enrolled
-            students
+            {loading
+              ? 'Syncing with PostgreSQL database...'
+              : `Showing ${filteredStudents.length} of ${students.length} enrolled students`}
           </p>
         </div>
 
@@ -121,6 +162,16 @@ export default function StudentsPage() {
           <span>New Admission</span>
         </Link>
       </div>
+
+      {error && (
+        <div
+          role="alert"
+          className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+        >
+          <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-legacy-red" />
+          <span>{error}</span>
+        </div>
+      )}
 
       {/* Search & Filter Toolbar */}
       <div className="bg-white border border-gray-200 rounded-xl p-4 grid grid-cols-1 md:grid-cols-12 gap-3">
@@ -143,9 +194,9 @@ export default function StudentsPage() {
             className="w-full h-11 px-3 rounded-lg border border-gray-300 bg-white text-sm focus:outline-none focus:border-legacy-black"
           >
             <option value="ALL">All Batches</option>
-            {ACADEMY_BATCHES.map((batch) => (
-              <option key={batch} value={batch}>
-                {batch}
+            {batches.map((batch) => (
+              <option key={batch.id} value={batch.id}>
+                {batch.label}
               </option>
             ))}
           </select>
@@ -183,8 +234,13 @@ export default function StudentsPage() {
         </div>
       </div>
 
-      {/* Empty Search Result */}
-      {filteredStudents.length === 0 ? (
+      {/* Loading State */}
+      {loading ? (
+        <div className="bg-white border border-gray-200 rounded-xl p-12 flex flex-col items-center justify-center gap-2 text-legacy-muted">
+          <Loader2 className="w-6 h-6 animate-spin text-legacy-black" />
+          <p className="text-sm font-medium">Loading student directory...</p>
+        </div>
+      ) : filteredStudents.length === 0 ? (
         <div className="bg-white border border-gray-200 rounded-xl p-10 text-center">
           <p className="text-base font-semibold text-legacy-black">
             No matching students found
@@ -346,11 +402,10 @@ export default function StudentsPage() {
         </>
       )}
 
-      {/* Student Profile Detail Drawer / Modal */}
+      {/* Student Profile Detail Drawer */}
       {selectedStudent && (
         <div className="fixed inset-0 z-50 bg-black/50 flex justify-end">
           <div className="w-full max-w-xl bg-white h-full overflow-y-auto flex flex-col shadow-xl">
-            {/* Drawer Header */}
             <div className="sticky top-0 bg-legacy-black text-white px-5 py-4 flex items-center justify-between gap-3 z-10">
               <div className="flex items-center gap-3 min-w-0">
                 {selectedStudent.photoUrl ? (
@@ -383,7 +438,6 @@ export default function StudentsPage() {
               </button>
             </div>
 
-            {/* Active / Inactive Soft-Status Bar */}
             <div className="px-5 py-3 bg-gray-50 border-b border-gray-200 flex items-center justify-between gap-3">
               <div className="flex items-center gap-2">
                 <StatusBadge
@@ -398,8 +452,9 @@ export default function StudentsPage() {
               </div>
               <button
                 type="button"
-                onClick={() => toggleStudentStatus(selectedStudent.id)}
-                className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-gray-300 bg-white text-xs font-semibold text-legacy-black hover:bg-gray-100 cursor-pointer"
+                disabled={updatingStatusId === selectedStudent.id}
+                onClick={() => toggleStudentStatus(selectedStudent)}
+                className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-gray-300 bg-white text-xs font-semibold text-legacy-black hover:bg-gray-100 disabled:opacity-60 cursor-pointer"
               >
                 {selectedStudent.status === 'ACTIVE' ? (
                   <>
@@ -415,7 +470,6 @@ export default function StudentsPage() {
               </button>
             </div>
 
-            {/* Profile Sub-Tabs */}
             <div className="px-5 pt-3 border-b border-gray-200 flex gap-1 overflow-x-auto">
               {(
                 [
@@ -442,7 +496,6 @@ export default function StudentsPage() {
               ))}
             </div>
 
-            {/* Tab Content */}
             <div className="p-5 space-y-4 flex-1">
               {activeTab === 'personal' && (
                 <div className="space-y-4">
@@ -524,8 +577,8 @@ export default function StudentsPage() {
                     <span>Current Rank: {selectedStudent.beltLevel}</span>
                   </div>
                   <p className="text-xs text-legacy-muted">
-                    Full historical belt examination logs (practical + written
-                    scores) will sync directly from PostgreSQL in Phase 7.
+                    Historical belt exam results and promotions recorded for
+                    this student appear here.
                   </p>
                 </div>
               )}
@@ -557,7 +610,7 @@ export default function StudentsPage() {
                   <div className="flex items-center gap-2.5">
                     <CreditCard className="w-4 h-4 text-legacy-black" />
                     <span className="text-sm font-bold text-legacy-black">
-                      Current Month Fee Status
+                      Overall Fee Status
                     </span>
                   </div>
                   <StatusBadge
@@ -574,8 +627,7 @@ export default function StudentsPage() {
                     <span>Tournament Participation</span>
                   </div>
                   <p className="text-xs text-legacy-muted">
-                    Registered Kata &amp; Kumite entries and parent permission
-                    records will display here once connected to the backend.
+                    Kata &amp; Kumite entries and parent permissions appear here.
                   </p>
                 </div>
               )}
@@ -587,8 +639,8 @@ export default function StudentsPage() {
                     <span>Medals &amp; Certificates</span>
                   </div>
                   <p className="text-xs text-legacy-muted">
-                    Uploaded tournament certificates and belt diplomas appear in
-                    this tab for both instructor and parent visibility.
+                    Uploaded tournament certificates and belt diplomas appear
+                    here.
                   </p>
                 </div>
               )}

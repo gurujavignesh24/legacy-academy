@@ -1,5 +1,7 @@
-import { createContext, useContext, useState } from 'react';
+import { createContext, useContext, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
+import axios from 'axios';
+import api, { TOKEN_STORAGE_KEY } from '../services/api';
 import type {
   AuthUser,
   ChildSummary,
@@ -18,65 +20,14 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-const STORAGE_KEY = 'legacy_auth_user';
-
-// Temporary Phase 4 UI preview accounts (replaced by real PostgreSQL + JWT API in Phase 7)
-const PREVIEW_ACCOUNTS: Array<{
-  email: string;
-  phone: string;
-  password: string;
-  user: AuthUser;
-}> = [
-  {
-    email: 'admin@legacy.com',
-    phone: '9999999999',
-    password: 'Admin@123',
-    user: {
-      id: 'usr-admin-01',
-      fullName: 'Sensei G. Vignesh',
-      email: 'admin@legacy.com',
-      phone: '9999999999',
-      role: 'ADMIN',
-    },
-  },
-  {
-    email: 'parent@legacy.com',
-    phone: '9876543210',
-    password: 'Parent@123',
-    user: {
-      id: 'usr-parent-01',
-      fullName: 'Ramesh Kumar',
-      email: 'parent@legacy.com',
-      phone: '9876543210',
-      role: 'PARENT',
-      children: [
-        {
-          id: 'stu-001',
-          studentCode: 'LEG-2026-001',
-          fullName: 'Aarav Kumar',
-          beltLevel: 'Yellow Belt',
-          batchName: 'Evening Batch A',
-          batchTiming: '6:00 PM – 7:00 PM',
-          status: 'ACTIVE',
-        },
-        {
-          id: 'stu-002',
-          studentCode: 'LEG-2026-002',
-          fullName: 'Ananya Kumar',
-          beltLevel: 'White Belt',
-          batchName: 'Evening Batch B',
-          batchTiming: '7:00 PM – 8:00 PM',
-          status: 'ACTIVE',
-        },
-      ],
-    },
-  },
-];
+const USER_STORAGE_KEY = 'legacy_auth_user';
 
 function loadStoredUser(): AuthUser | null {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    return raw ? (JSON.parse(raw) as AuthUser) : null;
+    const token = localStorage.getItem(TOKEN_STORAGE_KEY);
+    const raw = localStorage.getItem(USER_STORAGE_KEY);
+    if (!token || !raw) return null;
+    return JSON.parse(raw) as AuthUser;
   } catch {
     return null;
   }
@@ -89,39 +40,86 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return saved?.children?.[0]?.id ?? null;
   });
 
+  // Verify existing JWT with PostgreSQL backend on initial load
+  useEffect(() => {
+    const token = localStorage.getItem(TOKEN_STORAGE_KEY);
+    if (!token) return;
+
+    let isMounted = true;
+
+    api
+      .get<{ success: boolean; user: AuthUser }>('/auth/me')
+      .then((response) => {
+        if (!isMounted) return;
+        const freshUser = response.data.user;
+        localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(freshUser));
+        setUser(freshUser);
+        setSelectedChildId((prev) => {
+          const exists = freshUser.children?.some((c) => c.id === prev);
+          return exists ? prev : (freshUser.children?.[0]?.id ?? null);
+        });
+      })
+      .catch(() => {
+        if (!isMounted) return;
+        localStorage.removeItem(TOKEN_STORAGE_KEY);
+        localStorage.removeItem(USER_STORAGE_KEY);
+        setUser(null);
+        setSelectedChildId(null);
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
   const selectedChild =
     user?.children?.find((child) => child.id === selectedChildId) ??
     user?.children?.[0] ??
     null;
 
   const login = async (credentials: LoginCredentials): Promise<LoginResult> => {
-    const normalizedId = credentials.identifier.trim().toLowerCase();
-    const matched = PREVIEW_ACCOUNTS.find(
-      (acc) =>
-        (acc.email.toLowerCase() === normalizedId ||
-          acc.phone === credentials.identifier.trim()) &&
-        acc.password === credentials.password
-    );
+    try {
+      const response = await api.post<{
+        success: boolean;
+        token: string;
+        user: AuthUser;
+      }>('/auth/login', {
+        identifier: credentials.identifier.trim(),
+        password: credentials.password,
+      });
 
-    if (!matched) {
+      const { token, user: loggedInUser } = response.data;
+      localStorage.setItem(TOKEN_STORAGE_KEY, token);
+      localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(loggedInUser));
+
+      setUser(loggedInUser);
+      setSelectedChildId(loggedInUser.children?.[0]?.id ?? null);
+
+      return {
+        success: true,
+        role: loggedInUser.role,
+      };
+    } catch (error) {
+      if (axios.isAxiosError(error)) {
+        const serverMessage = (error.response?.data as { message?: string })
+          ?.message;
+        return {
+          success: false,
+          error:
+            serverMessage ||
+            'Cannot reach backend server. Make sure the backend is running on port 5000.',
+        };
+      }
       return {
         success: false,
-        error: 'Invalid email/mobile number or password. Please try again.',
+        error: 'Unable to sign in. Please try again.',
       };
     }
-
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(matched.user));
-    setUser(matched.user);
-    setSelectedChildId(matched.user.children?.[0]?.id ?? null);
-
-    return {
-      success: true,
-      role: matched.user.role,
-    };
   };
 
   const logout = () => {
-    localStorage.removeItem(STORAGE_KEY);
+    localStorage.removeItem(TOKEN_STORAGE_KEY);
+    localStorage.removeItem(USER_STORAGE_KEY);
     setUser(null);
     setSelectedChildId(null);
   };

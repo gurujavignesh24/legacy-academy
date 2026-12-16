@@ -1,10 +1,14 @@
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import axios from 'axios';
 import {
+  AlertCircle,
   Award,
   Calendar,
   ChevronRight,
   ClipboardCheck,
   CreditCard,
+  Loader2,
   Megaphone,
   Trophy,
   UserCheck,
@@ -13,91 +17,115 @@ import {
 } from 'lucide-react';
 import StatCard from '../../components/StatCard';
 import StatusBadge from '../../components/StatusBadge';
+import api from '../../services/api';
 
-// Preview data for Phase 4 UI layout (connected to live PostgreSQL data in Phase 7)
-const MONTHLY_ANALYTICS = [
-  { month: 'Jul', attendancePct: 86, feeCollectionPct: 92 },
-  { month: 'Aug', attendancePct: 89, feeCollectionPct: 95 },
-  { month: 'Sep', attendancePct: 84, feeCollectionPct: 88 },
-  { month: 'Oct', attendancePct: 91, feeCollectionPct: 96 },
-  { month: 'Nov', attendancePct: 88, feeCollectionPct: 90 },
-  { month: 'Dec', attendancePct: 92, feeCollectionPct: 84 },
-];
-
-const UPCOMING_EVENTS = [
-  {
-    id: 'evt-1',
-    title: 'Quarterly Belt Grading Examination',
-    date: 'Dec 28, 2026',
-    category: 'Belt Exam',
-    detail: '14 eligible students (White to Green Belt)',
-    type: 'exam' as const,
-  },
-  {
-    id: 'evt-2',
-    title: 'District Open Karate Championship',
-    date: 'Jan 18, 2027',
-    category: 'Tournament',
-    detail: 'Kata & Kumite — Parent permissions open',
-    type: 'tournament' as const,
-  },
-  {
-    id: 'evt-3',
-    title: 'New Year Academy Holiday',
-    date: 'Jan 01, 2027',
-    category: 'Holiday',
-    detail: 'No evening sessions scheduled',
-    type: 'holiday' as const,
-  },
-];
-
-const RECENT_ADMISSIONS = [
-  {
-    id: 'LEG-2026-025',
-    name: 'Karthik Reddy',
-    batch: 'Evening Batch A (6–7 PM)',
-    belt: 'White Belt',
-    date: 'Dec 12, 2026',
-    status: 'ACTIVE' as const,
-  },
-  {
-    id: 'LEG-2026-024',
-    name: 'Sneha Rao',
-    batch: 'Evening Batch B (7–8 PM)',
-    belt: 'White Belt',
-    date: 'Dec 09, 2026',
-    status: 'ACTIVE' as const,
-  },
-  {
-    id: 'LEG-2026-023',
-    name: 'Rohan Varma',
-    batch: 'Evening Batch A (6–7 PM)',
-    belt: 'Yellow Belt',
-    date: 'Dec 04, 2026',
-    status: 'ACTIVE' as const,
-  },
-];
-
-const RECENT_ANNOUNCEMENTS = [
-  {
-    id: 'ann-1',
-    title: 'Belt Exam Practice — Extra Kata Session',
-    target: 'All Batches',
-    date: 'Dec 14, 2026',
-    summary:
-      'Students appearing for the Dec 28 grading should arrive 15 minutes early on Wednesday for Kata checking.',
-  },
-  {
-    id: 'ann-2',
-    title: 'December Monthly Fee Reminder',
-    target: 'Pending Parents',
-    date: 'Dec 10, 2026',
-    summary:
-      'Kindly clear pending monthly academy fees before the 15th and confirm payment details with the instructor.',
-  },
-];
+interface AdminDashboardData {
+  kpis: {
+    totalStudents: number;
+    activeStudents: number;
+    batchBreakdown: string;
+    presentToday: number;
+    absentToday: number;
+    leaveToday: number;
+    attendanceRateToday: number;
+    pendingFeeAmount: number;
+    pendingStudentsCount: number;
+  };
+  monthlyAnalytics: Array<{
+    month: string;
+    attendancePct: number;
+    feeCollectionPct: number;
+  }>;
+  upcomingEvents: Array<{
+    id: string;
+    title: string;
+    date: string;
+    category: string;
+    detail: string;
+    type: 'exam' | 'tournament' | 'holiday';
+  }>;
+  recentAdmissions: Array<{
+    id: string;
+    name: string;
+    batch: string;
+    belt: string;
+    date: string;
+    status: 'ACTIVE' | 'INACTIVE';
+  }>;
+  recentAnnouncements: Array<{
+    id: string;
+    title: string;
+    target: string;
+    date: string;
+    summary: string;
+  }>;
+}
 
 export default function AdminDashboardPage() {
+  const [data, setData] = useState<AdminDashboardData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let mounted = true;
+
+    api
+      .get<{ success: boolean } & AdminDashboardData>('/dashboard/admin')
+      .then((res) => {
+        if (!mounted) return;
+        setData({
+          kpis: res.data.kpis,
+          monthlyAnalytics: res.data.monthlyAnalytics,
+          upcomingEvents: res.data.upcomingEvents,
+          recentAdmissions: res.data.recentAdmissions,
+          recentAnnouncements: res.data.recentAnnouncements,
+        });
+      })
+      .catch((err) => {
+        if (!mounted) return;
+        const msg = axios.isAxiosError(err)
+          ? (err.response?.data as { message?: string })?.message
+          : undefined;
+        setError(msg || 'Failed to load dashboard summary.');
+      })
+      .finally(() => {
+        if (mounted) setLoading(false);
+      });
+
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  if (loading) {
+    return (
+      <div className="bg-white border border-gray-200 rounded-xl p-12 flex items-center justify-center gap-2 text-sm text-legacy-muted">
+        <Loader2 className="w-5 h-5 animate-spin text-legacy-black" />
+        <span>Loading live academy dashboard...</span>
+      </div>
+    );
+  }
+
+  if (error || !data) {
+    return (
+      <div
+        role="alert"
+        className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+      >
+        <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-legacy-red" />
+        <span>{error || 'Unable to display dashboard.'}</span>
+      </div>
+    );
+  }
+
+  const {
+    kpis,
+    monthlyAnalytics,
+    upcomingEvents,
+    recentAdmissions,
+    recentAnnouncements,
+  } = data;
+
   return (
     <div className="space-y-6">
       {/* Quick Action Bar */}
@@ -135,39 +163,43 @@ export default function AdminDashboardPage() {
         </Link>
       </section>
 
-      {/* KPI Summary Cards */}
+      {/* Live KPI Summary Cards */}
       <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <StatCard
           title="Total Students"
-          value={28}
+          value={kpis.totalStudents}
           subtitle="All registered academy students"
           icon={Users}
         />
         <StatCard
           title="Active Students"
-          value={24}
-          subtitle="14 Batch A • 10 Batch B"
+          value={kpis.activeStudents}
+          subtitle={kpis.batchBreakdown}
           icon={UserCheck}
           highlight="success"
         />
         <StatCard
           title="Today's Attendance"
-          value="22 / 24"
-          subtitle="91.7% present • 1 absent • 1 leave"
+          value={`${kpis.presentToday} / ${kpis.activeStudents}`}
+          subtitle={`${kpis.attendanceRateToday}% present • ${kpis.absentToday} absent • ${kpis.leaveToday} leave`}
           icon={ClipboardCheck}
         />
         <StatCard
-          title="Pending Fees"
-          value="₹2,000"
-          subtitle="4 students pending this month"
+          title="Pending Monthly Fees"
+          value={`₹${kpis.pendingFeeAmount.toLocaleString('en-IN')}`}
+          subtitle={
+            kpis.pendingStudentsCount === 0
+              ? 'All monthly fees cleared'
+              : `${kpis.pendingStudentsCount} student${kpis.pendingStudentsCount > 1 ? 's' : ''} pending`
+          }
           icon={CreditCard}
-          highlight="danger"
+          highlight={kpis.pendingFeeAmount > 0 ? 'danger' : 'success'}
         />
       </section>
 
       {/* Analytics + Upcoming Events */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        {/* Attendance & Fee Analytics */}
+        {/* Attendance & Monthly Fee Analytics */}
         <div className="lg:col-span-7 bg-white border border-gray-200 rounded-xl p-5">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-5">
             <div>
@@ -175,7 +207,7 @@ export default function AdminDashboardPage() {
                 Attendance &amp; Fee Collection Overview
               </h2>
               <p className="text-xs text-legacy-muted mt-0.5">
-                Last 6 months performance (%)
+                Last 6 months live performance (%)
               </p>
             </div>
             <div className="flex items-center gap-4 text-xs font-medium text-legacy-muted">
@@ -191,7 +223,7 @@ export default function AdminDashboardPage() {
           </div>
 
           <div className="grid grid-cols-6 gap-3 items-end h-48 pt-4 border-b border-gray-100">
-            {MONTHLY_ANALYTICS.map((row) => (
+            {monthlyAnalytics.map((row) => (
               <div
                 key={row.month}
                 className="flex flex-col items-center h-full justify-end gap-2"
@@ -199,13 +231,17 @@ export default function AdminDashboardPage() {
                 <div className="w-full flex items-end justify-center gap-1.5 h-36">
                   <div
                     title={`Attendance: ${row.attendancePct}%`}
-                    style={{ height: `${row.attendancePct}%` }}
-                    className="w-3.5 sm:w-4 rounded-t bg-legacy-black transition-all"
+                    style={{ height: `${Math.max(row.attendancePct, 4)}%` }}
+                    className={`w-3.5 sm:w-4 rounded-t transition-all ${
+                      row.attendancePct > 0 ? 'bg-legacy-black' : 'bg-gray-200'
+                    }`}
                   />
                   <div
                     title={`Fees Collected: ${row.feeCollectionPct}%`}
-                    style={{ height: `${row.feeCollectionPct}%` }}
-                    className="w-3.5 sm:w-4 rounded-t bg-legacy-red transition-all"
+                    style={{ height: `${Math.max(row.feeCollectionPct, 4)}%` }}
+                    className={`w-3.5 sm:w-4 rounded-t transition-all ${
+                      row.feeCollectionPct > 0 ? 'bg-legacy-red' : 'bg-gray-200'
+                    }`}
                   />
                 </div>
                 <span className="text-xs font-semibold text-legacy-muted pb-1">
@@ -223,56 +259,60 @@ export default function AdminDashboardPage() {
               Upcoming Events
             </h2>
             <Link
-              to="/admin/tournaments"
+              to="/admin/batches"
               className="text-xs font-semibold text-legacy-red hover:underline inline-flex items-center gap-0.5"
             >
-              View all <ChevronRight className="w-3.5 h-3.5" />
+              Schedule <ChevronRight className="w-3.5 h-3.5" />
             </Link>
           </div>
 
-          <div className="space-y-3 flex-1">
-            {UPCOMING_EVENTS.map((event) => (
-              <div
-                key={event.id}
-                className="p-3.5 rounded-lg border border-gray-200 bg-gray-50/70 flex items-start gap-3"
-              >
-                <div className="w-9 h-9 rounded-lg bg-white border border-gray-200 flex items-center justify-center shrink-0">
-                  {event.type === 'exam' ? (
-                    <Award className="w-4 h-4 text-legacy-red" />
-                  ) : event.type === 'tournament' ? (
-                    <Trophy className="w-4 h-4 text-legacy-black" />
-                  ) : (
-                    <Calendar className="w-4 h-4 text-legacy-muted" />
-                  )}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between gap-2">
+          {upcomingEvents.length === 0 ? (
+            <p className="text-xs text-legacy-muted py-6 text-center">
+              No upcoming exams, tournaments, or holidays scheduled yet.
+            </p>
+          ) : (
+            <div className="space-y-3 flex-1">
+              {upcomingEvents.map((event) => (
+                <div
+                  key={event.id}
+                  className="p-3.5 rounded-lg border border-gray-200 bg-gray-50/70 flex items-start gap-3"
+                >
+                  <div className="w-9 h-9 rounded-lg bg-white border border-gray-200 flex items-center justify-center shrink-0">
+                    {event.type === 'exam' ? (
+                      <Award className="w-4 h-4 text-legacy-red" />
+                    ) : event.type === 'tournament' ? (
+                      <Trophy className="w-4 h-4 text-legacy-black" />
+                    ) : (
+                      <Calendar className="w-4 h-4 text-legacy-muted" />
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
                     <p className="text-sm font-semibold text-legacy-black truncate">
                       {event.title}
                     </p>
-                  </div>
-                  <p className="text-xs text-legacy-muted mt-0.5">
-                    {event.detail}
-                  </p>
-                  <div className="mt-2 flex items-center gap-2">
-                    <StatusBadge
-                      label={event.category}
-                      variant={
-                        event.type === 'exam'
-                          ? 'danger'
-                          : event.type === 'tournament'
-                            ? 'dark'
-                            : 'neutral'
-                      }
-                    />
-                    <span className="text-xs font-medium text-legacy-muted">
-                      {event.date}
-                    </span>
+                    <p className="text-xs text-legacy-muted mt-0.5">
+                      {event.detail}
+                    </p>
+                    <div className="mt-2 flex items-center gap-2">
+                      <StatusBadge
+                        label={event.category}
+                        variant={
+                          event.type === 'exam'
+                            ? 'danger'
+                            : event.type === 'tournament'
+                              ? 'dark'
+                              : 'neutral'
+                        }
+                      />
+                      <span className="text-xs font-medium text-legacy-muted">
+                        {event.date}
+                      </span>
+                    </div>
                   </div>
                 </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       </section>
 
@@ -292,30 +332,36 @@ export default function AdminDashboardPage() {
             </Link>
           </div>
 
-          <div className="divide-y divide-gray-100">
-            {RECENT_ADMISSIONS.map((student) => (
-              <div
-                key={student.id}
-                className="py-3 first:pt-0 last:pb-0 flex items-center justify-between gap-3"
-              >
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold text-legacy-black truncate">
-                    {student.name}
-                  </p>
-                  <p className="text-xs text-legacy-muted mt-0.5">
-                    <span className="font-mono">{student.id}</span> •{' '}
-                    {student.batch}
-                  </p>
+          {recentAdmissions.length === 0 ? (
+            <p className="text-xs text-legacy-muted py-4">
+              No students admitted yet.
+            </p>
+          ) : (
+            <div className="divide-y divide-gray-100">
+              {recentAdmissions.map((student) => (
+                <div
+                  key={student.id}
+                  className="py-3 first:pt-0 last:pb-0 flex items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-legacy-black truncate">
+                      {student.name}
+                    </p>
+                    <p className="text-xs text-legacy-muted mt-0.5">
+                      <span className="font-mono">{student.id}</span> •{' '}
+                      {student.batch}
+                    </p>
+                  </div>
+                  <div className="text-right shrink-0 space-y-1">
+                    <StatusBadge label={student.belt} variant="neutral" />
+                    <p className="text-[11px] text-legacy-muted">
+                      {student.date}
+                    </p>
+                  </div>
                 </div>
-                <div className="text-right shrink-0 space-y-1">
-                  <StatusBadge label={student.belt} variant="neutral" />
-                  <p className="text-[11px] text-legacy-muted">
-                    {student.date}
-                  </p>
-                </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Recent Announcements */}
@@ -332,27 +378,33 @@ export default function AdminDashboardPage() {
             </Link>
           </div>
 
-          <div className="space-y-3">
-            {RECENT_ANNOUNCEMENTS.map((item) => (
-              <div
-                key={item.id}
-                className="p-3.5 rounded-lg border border-gray-200 bg-gray-50/70"
-              >
-                <div className="flex items-center justify-between gap-2 mb-1">
-                  <p className="text-sm font-semibold text-legacy-black">
-                    {item.title}
+          {recentAnnouncements.length === 0 ? (
+            <p className="text-xs text-legacy-muted py-4">
+              No announcements published yet.
+            </p>
+          ) : (
+            <div className="space-y-3">
+              {recentAnnouncements.map((item) => (
+                <div
+                  key={item.id}
+                  className="p-3.5 rounded-lg border border-gray-200 bg-gray-50/70"
+                >
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <p className="text-sm font-semibold text-legacy-black">
+                      {item.title}
+                    </p>
+                    <StatusBadge label={item.target} variant="neutral" />
+                  </div>
+                  <p className="text-xs text-legacy-muted leading-relaxed">
+                    {item.summary}
                   </p>
-                  <StatusBadge label={item.target} variant="neutral" />
+                  <p className="text-[11px] font-medium text-gray-400 mt-2">
+                    Published {item.date}
+                  </p>
                 </div>
-                <p className="text-xs text-legacy-muted leading-relaxed">
-                  {item.summary}
-                </p>
-                <p className="text-[11px] font-medium text-gray-400 mt-2">
-                  Published {item.date}
-                </p>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       </section>
     </div>

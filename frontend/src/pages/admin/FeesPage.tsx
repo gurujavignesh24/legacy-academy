@@ -1,21 +1,19 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
+import axios from 'axios';
 import {
   AlertCircle,
   CheckCircle2,
   CreditCard,
+  Loader2,
   Plus,
   Search,
   X,
 } from 'lucide-react';
 import StatusBadge from '../../components/StatusBadge';
-import {
-  getPreviewStudents,
-  savePreviewStudents,
-} from '../../utils/previewStore';
+import api from '../../services/api';
 
 type FeeStatus = 'PAID' | 'PENDING' | 'OVERDUE';
-type FeeType = 'MONTHLY' | 'ADMISSION';
 type PaymentMethod = 'PhonePe / UPI' | 'Cash' | 'Bank Transfer';
 
 interface FeeRecordItem {
@@ -23,8 +21,8 @@ interface FeeRecordItem {
   studentId: string;
   studentCode: string;
   studentName: string;
-  feeType: FeeType;
-  billingLabel: string; // e.g. "December 2026"
+  feeType: 'MONTHLY';
+  billingLabel: string;
   amount: number;
   dueDate: string;
   status: FeeStatus;
@@ -33,77 +31,19 @@ interface FeeRecordItem {
   referenceNote?: string;
 }
 
-const FEES_STORAGE_KEY = 'legacy_preview_fees_v1';
-
-const INITIAL_FEES: FeeRecordItem[] = [
-  {
-    id: 'fee-001',
-    studentId: 'stu-001',
-    studentCode: 'LEG-2026-001',
-    studentName: 'Aarav Kumar',
-    feeType: 'MONTHLY',
-    billingLabel: 'December 2026',
-    amount: 500,
-    dueDate: '2026-12-10',
-    status: 'PAID',
-    paymentDate: '2026-12-04',
-    paymentMethod: 'PhonePe / UPI',
-    referenceNote: 'UPI Ref #438192',
-  },
-  {
-    id: 'fee-002',
-    studentId: 'stu-002',
-    studentCode: 'LEG-2026-002',
-    studentName: 'Ananya Kumar',
-    feeType: 'MONTHLY',
-    billingLabel: 'December 2026',
-    amount: 500,
-    dueDate: '2026-12-10',
-    status: 'PENDING',
-  },
-  {
-    id: 'fee-003',
-    studentId: 'stu-003',
-    studentCode: 'LEG-2026-003',
-    studentName: 'Rohan Varma',
-    feeType: 'MONTHLY',
-    billingLabel: 'December 2026',
-    amount: 500,
-    dueDate: '2026-12-10',
-    status: 'PAID',
-    paymentDate: '2026-12-05',
-    paymentMethod: 'Cash',
-    referenceNote: 'Paid at dojo',
-  },
-  {
-    id: 'fee-004',
-    studentId: 'stu-004',
-    studentCode: 'LEG-2026-004',
-    studentName: 'Sneha Rao',
-    feeType: 'ADMISSION',
-    billingLabel: 'Admission + Dec 2026',
-    amount: 1500,
-    dueDate: '2026-12-09',
-    status: 'OVERDUE',
-  },
-];
-
-function loadFees(): FeeRecordItem[] {
-  try {
-    const raw = localStorage.getItem(FEES_STORAGE_KEY);
-    if (!raw) {
-      localStorage.setItem(FEES_STORAGE_KEY, JSON.stringify(INITIAL_FEES));
-      return INITIAL_FEES;
-    }
-    return JSON.parse(raw) as FeeRecordItem[];
-  } catch {
-    return INITIAL_FEES;
-  }
+interface StudentOption {
+  id: string;
+  studentCode: string;
+  fullName: string;
 }
 
 export default function FeesPage() {
-  const students = useMemo(() => getPreviewStudents(), []);
-  const [fees, setFees] = useState<FeeRecordItem[]>(() => loadFees());
+  const [students, setStudents] = useState<StudentOption[]>([]);
+  const [fees, setFees] = useState<FeeRecordItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | FeeStatus>('ALL');
 
@@ -116,79 +56,124 @@ export default function FeesPage() {
   );
   const [referenceNote, setReferenceNote] = useState('');
 
-  // Add Fee Record Modal state
+  // Add Monthly Fee Modal state
   const [showAddModal, setShowAddModal] = useState(false);
-  const [newStudentId, setNewStudentId] = useState(students[0]?.id || '');
-  const [newFeeType, setNewFeeType] = useState<FeeType>('MONTHLY');
+  const [newStudentId, setNewStudentId] = useState('');
   const [newBillingLabel, setNewBillingLabel] = useState('January 2027');
   const [newAmount, setNewAmount] = useState('500');
   const [newDueDate, setNewDueDate] = useState('2027-01-10');
 
-  const persistFees = (updated: FeeRecordItem[]) => {
-    setFees(updated);
-    localStorage.setItem(FEES_STORAGE_KEY, JSON.stringify(updated));
-  };
+  useEffect(() => {
+    let mounted = true;
 
-  const syncStudentFeeStatus = (studentId: string, updatedFees: FeeRecordItem[]) => {
-    const studentFees = updatedFees.filter((f) => f.studentId === studentId);
-    const hasOverdue = studentFees.some((f) => f.status === 'OVERDUE');
-    const hasPending = studentFees.some((f) => f.status === 'PENDING');
-    const nextStatus: FeeStatus = hasOverdue
-      ? 'OVERDUE'
-      : hasPending
-        ? 'PENDING'
-        : 'PAID';
+    api
+      .get<{
+        success: boolean;
+        fees: FeeRecordItem[];
+        students: StudentOption[];
+      }>('/fees')
+      .then((res) => {
+        if (!mounted) return;
+        setFees(res.data.fees);
+        setStudents(res.data.students);
+        if (res.data.students.length > 0) {
+          setNewStudentId(res.data.students[0].id);
+        }
+      })
+      .catch((err) => {
+        if (!mounted) return;
+        const msg = axios.isAxiosError(err)
+          ? (err.response?.data as { message?: string })?.message
+          : undefined;
+        setError(msg || 'Failed to load monthly fee records from database.');
+      })
+      .finally(() => {
+        if (mounted) setLoading(false);
+      });
 
-    const allStudents = getPreviewStudents().map((s) =>
-      s.id === studentId ? { ...s, feeStatus: nextStatus } : s
-    );
-    savePreviewStudents(allStudents);
-  };
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
-  const handleConfirmPayment = (e: FormEvent<HTMLFormElement>) => {
+  const handleConfirmPayment = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!confirmingFee) return;
 
-    const updated = fees.map((item) =>
-      item.id === confirmingFee.id
-        ? {
-            ...item,
-            status: 'PAID' as const,
-            paymentMethod,
-            paymentDate,
-            referenceNote: referenceNote.trim() || 'Confirmed by instructor',
-          }
-        : item
-    );
+    setSubmitting(true);
+    setError('');
 
-    persistFees(updated);
-    syncStudentFeeStatus(confirmingFee.studentId, updated);
-    setConfirmingFee(null);
-    setReferenceNote('');
+    try {
+      const response = await api.post<{
+        success: boolean;
+        payment: {
+          feeRecordId: string;
+          status: 'PAID';
+          paymentDate: string;
+          paymentMethod: PaymentMethod;
+          referenceNote: string;
+        };
+      }>(`/fees/${confirmingFee.id}/confirm-payment`, {
+        paymentMethod,
+        paymentDate,
+        referenceNote: referenceNote.trim(),
+      });
+
+      const confirmed = response.data.payment;
+      setFees((prev) =>
+        prev.map((item) =>
+          item.id === confirmingFee.id
+            ? {
+                ...item,
+                status: 'PAID',
+                paymentMethod: confirmed.paymentMethod,
+                paymentDate: confirmed.paymentDate,
+                referenceNote: confirmed.referenceNote,
+              }
+            : item
+        )
+      );
+      setConfirmingFee(null);
+      setReferenceNote('');
+    } catch (err) {
+      const msg = axios.isAxiosError(err)
+        ? (err.response?.data as { message?: string })?.message
+        : undefined;
+      setError(msg || 'Failed to confirm payment.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
-  const handleAddFeeRecord = (e: FormEvent<HTMLFormElement>) => {
+  const handleAddFeeRecord = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const targetStudent = students.find((s) => s.id === newStudentId);
     const numericAmount = Number(newAmount);
-    if (!targetStudent || !numericAmount || numericAmount <= 0) return;
+    if (!newStudentId || !numericAmount || numericAmount <= 0) return;
 
-    const newRecord: FeeRecordItem = {
-      id: `fee-${Date.now()}`,
-      studentId: targetStudent.id,
-      studentCode: targetStudent.studentCode,
-      studentName: targetStudent.fullName,
-      feeType: newFeeType,
-      billingLabel: newBillingLabel.trim() || 'Monthly Fee',
-      amount: numericAmount,
-      dueDate: newDueDate,
-      status: 'PENDING',
-    };
+    setSubmitting(true);
+    setError('');
 
-    const updated = [newRecord, ...fees];
-    persistFees(updated);
-    syncStudentFeeStatus(targetStudent.id, updated);
-    setShowAddModal(false);
+    try {
+      const response = await api.post<{
+        success: boolean;
+        fee: FeeRecordItem;
+      }>('/fees', {
+        studentId: newStudentId,
+        billingLabel: newBillingLabel.trim() || 'Monthly Fee',
+        amount: numericAmount,
+        dueDate: newDueDate,
+      });
+
+      setFees((prev) => [response.data.fee, ...prev]);
+      setShowAddModal(false);
+    } catch (err) {
+      const msg = axios.isAxiosError(err)
+        ? (err.response?.data as { message?: string })?.message
+        : undefined;
+      setError(msg || 'Failed to create monthly fee record.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const filteredFees = useMemo(() => {
@@ -229,11 +214,11 @@ export default function FeesPage() {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <h2 className="text-xl font-bold text-legacy-black">
-            Fees &amp; Payment Records
+            Monthly Fees &amp; Payment Records
           </h2>
           <p className="text-sm text-legacy-muted">
-            Track admission and monthly dues with verified direct UPI/Cash
-            payment confirmation
+            Track monthly training dues with verified direct UPI/Cash payment
+            confirmation
           </p>
         </div>
 
@@ -243,9 +228,19 @@ export default function FeesPage() {
           className="inline-flex items-center justify-center gap-2 h-11 px-4 rounded-lg bg-legacy-red text-white text-sm font-semibold hover:bg-legacy-red-hover cursor-pointer"
         >
           <Plus className="w-4 h-4" />
-          <span>Add Fee Record</span>
+          <span>Add Monthly Fee</span>
         </button>
       </div>
+
+      {error && (
+        <div
+          role="alert"
+          className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+        >
+          <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-legacy-red" />
+          <span>{error}</span>
+        </div>
+      )}
 
       {/* Collection Summary Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -315,67 +310,75 @@ export default function FeesPage() {
         </div>
       </div>
 
-      {/* Fee Records List */}
+      {/* Monthly Fee Records List */}
       <div className="bg-white border border-gray-200 rounded-xl overflow-hidden divide-y divide-gray-100">
-        {filteredFees.map((fee) => (
-          <div
-            key={fee.id}
-            className="p-4 flex flex-col md:flex-row md:items-center md:justify-between gap-3 hover:bg-gray-50/70"
-          >
-            <div className="space-y-1">
-              <div className="flex items-center gap-2 flex-wrap">
-                <p className="text-sm font-bold text-legacy-black">
-                  {fee.studentName}
+        {loading ? (
+          <div className="p-10 flex items-center justify-center gap-2 text-sm text-legacy-muted">
+            <Loader2 className="w-5 h-5 animate-spin text-legacy-black" />
+            <span>Loading monthly fee records...</span>
+          </div>
+        ) : filteredFees.length === 0 ? (
+          <div className="p-10 text-center text-sm text-legacy-muted">
+            No matching monthly fee records found.
+          </div>
+        ) : (
+          filteredFees.map((fee) => (
+            <div
+              key={fee.id}
+              className="p-4 flex flex-col md:flex-row md:items-center md:justify-between gap-3 hover:bg-gray-50/70"
+            >
+              <div className="space-y-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <p className="text-sm font-bold text-legacy-black">
+                    {fee.studentName}
+                  </p>
+                  <span className="text-xs font-mono text-legacy-muted">
+                    {fee.studentCode}
+                  </span>
+                  <StatusBadge label="Monthly" variant="neutral" />
+                  <StatusBadge
+                    label={fee.status}
+                    variant={getStatusVariant(fee.status)}
+                  />
+                </div>
+
+                <p className="text-xs text-legacy-muted">
+                  {fee.billingLabel} • Due: {fee.dueDate}
+                  {fee.status === 'PAID' && fee.paymentDate
+                    ? ` • Paid on ${fee.paymentDate} via ${fee.paymentMethod} (${fee.referenceNote})`
+                    : ''}
                 </p>
-                <span className="text-xs font-mono text-legacy-muted">
-                  {fee.studentCode}
-                </span>
-                <StatusBadge
-                  label={fee.feeType === 'ADMISSION' ? 'Admission' : 'Monthly'}
-                  variant="neutral"
-                />
-                <StatusBadge
-                  label={fee.status}
-                  variant={getStatusVariant(fee.status)}
-                />
               </div>
 
-              <p className="text-xs text-legacy-muted">
-                {fee.billingLabel} • Due: {fee.dueDate}
-                {fee.status === 'PAID' && fee.paymentDate
-                  ? ` • Paid on ${fee.paymentDate} via ${fee.paymentMethod} (${fee.referenceNote})`
-                  : ''}
-              </p>
-            </div>
-
-            <div className="flex items-center justify-between md:justify-end gap-4 shrink-0">
-              <span className="text-base font-extrabold text-legacy-black tabular-nums">
-                ₹{fee.amount.toLocaleString('en-IN')}
-              </span>
-
-              {fee.status === 'PAID' ? (
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-green-700 px-3 py-2 rounded-lg bg-green-50 border border-green-200">
-                  <CheckCircle2 className="w-4 h-4" />
-                  Confirmed
+              <div className="flex items-center justify-between md:justify-end gap-4 shrink-0">
+                <span className="text-base font-extrabold text-legacy-black tabular-nums">
+                  ₹{fee.amount.toLocaleString('en-IN')}
                 </span>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setConfirmingFee(fee);
-                    setPaymentMethod('PhonePe / UPI');
-                    setPaymentDate(new Date().toISOString().split('T')[0]);
-                    setReferenceNote('');
-                  }}
-                  className="h-10 px-3.5 rounded-lg bg-legacy-black text-white text-xs font-semibold hover:bg-gray-800 inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <CreditCard className="w-4 h-4" />
-                  <span>Confirm Payment</span>
-                </button>
-              )}
+
+                {fee.status === 'PAID' ? (
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-green-700 px-3 py-2 rounded-lg bg-green-50 border border-green-200">
+                    <CheckCircle2 className="w-4 h-4" />
+                    Confirmed
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmingFee(fee);
+                      setPaymentMethod('PhonePe / UPI');
+                      setPaymentDate(new Date().toISOString().split('T')[0]);
+                      setReferenceNote('');
+                    }}
+                    className="h-10 px-3.5 rounded-lg bg-legacy-black text-white text-xs font-semibold hover:bg-gray-800 inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <CreditCard className="w-4 h-4" />
+                    <span>Confirm Payment</span>
+                  </button>
+                )}
+              </div>
             </div>
-          </div>
-        ))}
+          ))
+        )}
       </div>
 
       {/* Explicit Payment Confirmation Modal */}
@@ -384,7 +387,7 @@ export default function FeesPage() {
           <div className="w-full max-w-md bg-white rounded-2xl border border-gray-200 p-6 shadow-lg">
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-lg font-bold text-legacy-black">
-                Confirm Fee Payment
+                Confirm Monthly Fee Payment
               </h3>
               <button
                 type="button"
@@ -460,9 +463,10 @@ export default function FeesPage() {
                 </button>
                 <button
                   type="submit"
-                  className="flex-1 h-11 rounded-lg bg-green-600 text-white text-sm font-semibold hover:bg-green-700 cursor-pointer"
+                  disabled={submitting}
+                  className="flex-1 h-11 rounded-lg bg-green-600 text-white text-sm font-semibold hover:bg-green-700 disabled:opacity-60 cursor-pointer"
                 >
-                  Mark as Paid
+                  {submitting ? 'Saving...' : 'Mark as Paid'}
                 </button>
               </div>
             </form>
@@ -470,13 +474,13 @@ export default function FeesPage() {
         </div>
       )}
 
-      {/* Add Fee Record Modal */}
+      {/* Add Monthly Fee Modal */}
       {showAddModal && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
           <div className="w-full max-w-md bg-white rounded-2xl border border-gray-200 p-6 shadow-lg">
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-lg font-bold text-legacy-black">
-                Create Fee Record
+                Add Monthly Fee Record
               </h3>
               <button
                 type="button"
@@ -509,25 +513,21 @@ export default function FeesPage() {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-legacy-black mb-1">
-                    Fee Type *
+                    Billing Month *
                   </label>
-                  <select
-                    value={newFeeType}
-                    onChange={(e) => {
-                      const next = e.target.value as FeeType;
-                      setNewFeeType(next);
-                      setNewAmount(next === 'ADMISSION' ? '1500' : '500');
-                    }}
-                    className="w-full h-11 px-3 rounded-lg border border-gray-300 bg-white text-sm focus:outline-none focus:border-legacy-black"
-                  >
-                    <option value="MONTHLY">Monthly Fee</option>
-                    <option value="ADMISSION">Admission Fee</option>
-                  </select>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g., January 2027"
+                    value={newBillingLabel}
+                    onChange={(e) => setNewBillingLabel(e.target.value)}
+                    className="w-full h-11 px-3 rounded-lg border border-gray-300 text-sm focus:outline-none focus:border-legacy-black"
+                  />
                 </div>
 
                 <div>
                   <label className="block text-xs font-semibold text-legacy-black mb-1">
-                    Amount (₹) *
+                    Monthly Amount (₹) *
                   </label>
                   <input
                     type="number"
@@ -538,20 +538,6 @@ export default function FeesPage() {
                     className="w-full h-11 px-3 rounded-lg border border-gray-300 text-sm focus:outline-none focus:border-legacy-black"
                   />
                 </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-legacy-black mb-1">
-                  Billing Period / Label *
-                </label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g., January 2027"
-                  value={newBillingLabel}
-                  onChange={(e) => setNewBillingLabel(e.target.value)}
-                  className="w-full h-11 px-3 rounded-lg border border-gray-300 text-sm focus:outline-none focus:border-legacy-black"
-                />
               </div>
 
               <div>
@@ -577,9 +563,10 @@ export default function FeesPage() {
                 </button>
                 <button
                   type="submit"
-                  className="flex-1 h-11 rounded-lg bg-legacy-red text-white text-sm font-semibold hover:bg-legacy-red-hover cursor-pointer"
+                  disabled={submitting}
+                  className="flex-1 h-11 rounded-lg bg-legacy-red text-white text-sm font-semibold hover:bg-legacy-red-hover disabled:opacity-60 cursor-pointer"
                 >
-                  Add Record
+                  {submitting ? 'Adding...' : 'Add Monthly Fee'}
                 </button>
               </div>
             </form>
