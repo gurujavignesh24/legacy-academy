@@ -4,15 +4,22 @@ import ProtectedRoute from './routes/ProtectedRoute';
 import LoginPage from './pages/LoginPage';
 import AdminLayout from './layouts/AdminLayout';
 import AdminDashboardPage from './pages/admin/AdminDashboardPage';
-import AdminModuleView from './pages/admin/AdminModuleView';
 import StudentsPage from './pages/admin/StudentsPage';
 import AdmissionsPage from './pages/admin/AdmissionsPage';
 import AttendancePage from './pages/admin/AttendancePage';
 import FeesPage from './pages/admin/FeesPage';
 import BatchesTimetablePage from './pages/admin/BatchesTimetablePage';
+import ParentsPage from './pages/admin/ParentsPage';
+import AnnouncementsPage from './pages/admin/AnnouncementsPage';
+import BeltExamsPage from './pages/admin/BeltExamsPage';
+import TournamentsPage from './pages/admin/TournamentsPage';
+import ReportsPage from './pages/admin/ReportsPage';
 import ParentLayout from './layouts/ParentLayout';
 import ParentDashboardPage from './pages/parent/ParentDashboardPage';
-import ParentModuleView from './pages/parent/ParentModuleView';
+import ParentTimetablePage from './pages/parent/ParentTimetablePage';
+import ParentFeesPage from './pages/parent/ParentFeesPage';
+import ParentAnnouncementsPage from './pages/parent/ParentAnnouncementsPage';
+import ParentTournamentsPage from './pages/parent/ParentTournamentsPage';
 
 function RootRedirect() {
   const { isAuthenticated, user } = useAuth();
@@ -45,51 +52,11 @@ export default function App() {
               <Route path="attendance" element={<AttendancePage />} />
               <Route path="fees" element={<FeesPage />} />
               <Route path="batches" element={<BatchesTimetablePage />} />
-              <Route
-                path="parents"
-                element={
-                  <AdminModuleView
-                    title="Parent Accounts"
-                    description="Manage combined parent accounts, link multiple children to one family account, and control account activation."
-                  />
-                }
-              />
-              <Route
-                path="tournaments"
-                element={
-                  <AdminModuleView
-                    title="Tournaments & Competitions"
-                    description="Create tournament events, register students for Kata & Kumite categories, track parent permissions, and record medal results."
-                  />
-                }
-              />
-              <Route
-                path="belt-exams"
-                element={
-                  <AdminModuleView
-                    title="Belt Examinations"
-                    description="Schedule belt grading events, check student eligibility, record practical and written results, and promote belt ranks."
-                  />
-                }
-              />
-              <Route
-                path="announcements"
-                element={
-                  <AdminModuleView
-                    title="Announcements & Notifications"
-                    description="Publish academy-wide or batch-specific notices directly to parent dashboards."
-                  />
-                }
-              />
-              <Route
-                path="reports"
-                element={
-                  <AdminModuleView
-                    title="Reports & Analytics"
-                    description="Generate and export attendance, fee collection, pending fee, tournament, and belt exam reports to CSV or PDF."
-                  />
-                }
-              />
+              <Route path="parents" element={<ParentsPage />} />
+              <Route path="tournaments" element={<TournamentsPage />} />
+              <Route path="belt-exams" element={<BeltExamsPage />} />
+              <Route path="announcements" element={<AnnouncementsPage />} />
+              <Route path="reports" element={<ReportsPage />} />
             </Route>
           </Route>
 
@@ -98,42 +65,10 @@ export default function App() {
             <Route path="/parent" element={<ParentLayout />}>
               <Route index element={<Navigate to="dashboard" replace />} />
               <Route path="dashboard" element={<ParentDashboardPage />} />
-              <Route
-                path="timetable"
-                element={
-                  <ParentModuleView
-                    title="Weekly Class Timetable & Holidays"
-                    description="Full batch timings, daily karate training focus, upcoming holidays, and special class notices."
-                  />
-                }
-              />
-              <Route
-                path="fees"
-                element={
-                  <ParentModuleView
-                    title="Fee Details & Payment History"
-                    description="View monthly fees, admission fee records, pending dues, and confirmed payment receipts for your linked children."
-                  />
-                }
-              />
-              <Route
-                path="tournaments"
-                element={
-                  <ParentModuleView
-                    title="Tournaments & Permissions"
-                    description="View upcoming competitions, submit participation permissions, and review past Kata and Kumite medal results."
-                  />
-                }
-              />
-              <Route
-                path="announcements"
-                element={
-                  <ParentModuleView
-                    title="Academy Announcements"
-                    description="Complete history of instructor notices, belt exam reminders, and holiday updates."
-                  />
-                }
-              />
+              <Route path="timetable" element={<ParentTimetablePage />} />
+              <Route path="fees" element={<ParentFeesPage />} />
+              <Route path="tournaments" element={<ParentTournamentsPage />} />
+              <Route path="announcements" element={<ParentAnnouncementsPage />} />
             </Route>
           </Route>
 

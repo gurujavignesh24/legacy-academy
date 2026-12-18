@@ -9,6 +9,11 @@ import attendanceRoutes from './routes/attendance.routes';
 import feeRoutes from './routes/fee.routes';
 import scheduleRoutes from './routes/schedule.routes';
 import dashboardRoutes from './routes/dashboard.routes';
+import announcementRoutes from './routes/announcement.routes';
+import beltExamRoutes from './routes/beltExam.routes';
+import tournamentRoutes from './routes/tournament.routes';
+import parentRoutes from './routes/parent.routes';
+import reportRoutes from './routes/report.routes';
 
 const app = express();
 
@@ -69,6 +74,11 @@ app.use('/api/attendance', attendanceRoutes);
 app.use('/api/fees', feeRoutes);
 app.use('/api/schedule', scheduleRoutes);
 app.use('/api/dashboard', dashboardRoutes);
+app.use('/api/announcements', announcementRoutes);
+app.use('/api/belt-exams', beltExamRoutes);
+app.use('/api/tournaments', tournamentRoutes);
+app.use('/api/parents', parentRoutes);
+app.use('/api/reports', reportRoutes);
 
 // 7. Fallback for unknown routes
 app.use((_req: Request, res: Response) => {

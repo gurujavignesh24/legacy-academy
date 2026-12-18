@@ -109,6 +109,80 @@ export async function listFees(_req: AuthRequest, res: Response): Promise<void> 
   }
 }
 
+export async function listParentFees(
+  req: AuthRequest,
+  res: Response
+): Promise<void> {
+  if (!req.user) {
+    res.status(401).json({ success: false, message: 'Unauthorized' });
+    return;
+  }
+
+  try {
+    const parentProfile = await prisma.parent.findUnique({
+      where: { userId: req.user.userId },
+      include: {
+        students: {
+          orderBy: { createdAt: 'asc' },
+          include: {
+            feeRecords: {
+              where: { feeType: 'MONTHLY' },
+              orderBy: { dueDate: 'desc' },
+              include: {
+                payments: {
+                  orderBy: { createdAt: 'desc' },
+                  take: 1,
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+
+    const fees = (parentProfile?.students ?? []).flatMap((student) =>
+      student.feeRecords.map((item) => {
+        const latestPayment = item.payments[0];
+        return {
+          id: item.id,
+          studentId: student.id,
+          studentCode: student.studentCode,
+          studentName: student.fullName,
+          billingLabel: item.billingLabel,
+          amount: item.amount,
+          dueDate: formatDateOnly(item.dueDate),
+          status:
+            item.status === 'WAIVED'
+              ? 'PAID'
+              : (item.status as 'PAID' | 'PENDING' | 'OVERDUE'),
+          paymentDate: latestPayment
+            ? formatDateOnly(latestPayment.paymentDate)
+            : undefined,
+          paymentMethod: latestPayment
+            ? METHOD_TO_LABEL[latestPayment.paymentMethod]
+            : undefined,
+          referenceNote: latestPayment
+            ? latestPayment.transactionRef ||
+              latestPayment.notes ||
+              'Confirmed by instructor'
+            : undefined,
+        };
+      })
+    );
+
+    res.status(200).json({
+      success: true,
+      fees,
+    });
+  } catch (error) {
+    console.error('listParentFees error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to load family fee history.',
+    });
+  }
+}
+
 export async function createFeeRecord(
   req: AuthRequest,
   res: Response
