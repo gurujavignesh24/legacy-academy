@@ -16,6 +16,21 @@ const LABEL_TO_METHOD: Record<string, PaymentMethod> = {
   'Bank Transfer': 'BANK_TRANSFER',
 };
 
+const MONTH_NAMES = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+
 const createFeeSchema = z.object({
   studentId: z.string().min(1, 'Please select a student'),
   billingLabel: z.string().trim().min(2, 'Billing month/label is required'),
@@ -35,8 +50,87 @@ function formatDateOnly(date: Date): string {
   return date.toISOString().split('T')[0];
 }
 
+function getCurrentBillingInfo() {
+  const now = new Date();
+  const year = now.getFullYear();
+  const monthIndex = now.getMonth();
+  const monthNumber = String(monthIndex + 1).padStart(2, '0');
+  const billingMonth = `${year}-${monthNumber}`;
+  const billingLabel = `${MONTH_NAMES[monthIndex]} ${year}`;
+  const dueDate = new Date(`${year}-${monthNumber}-10T00:00:00.000Z`);
+  return { billingMonth, billingLabel, dueDate };
+}
+
+/**
+ * Automatically generates the current month's PENDING fee for all ACTIVE students
+ * who have not yet been billed for this month.
+ * Because `lastBilledMonth` is updated immediately, deleting a fee record for an
+ * absent student keeps them removed for the rest of this month without regenerating.
+ */
+async function ensureCurrentMonthFees(): Promise<void> {
+  const { billingMonth, billingLabel, dueDate } = getCurrentBillingInfo();
+
+  const unbilledStudents = await prisma.student.findMany({
+    where: {
+      status: 'ACTIVE',
+      monthlyFee: { gt: 0 },
+      OR: [
+        { lastBilledMonth: null },
+        { lastBilledMonth: { not: billingMonth } },
+      ],
+    },
+    select: {
+      id: true,
+      monthlyFee: true,
+    },
+  });
+
+  if (unbilledStudents.length === 0) return;
+
+  const structure = await prisma.feeStructure.findFirst({
+    where: { feeType: 'MONTHLY', isActive: true },
+    select: { id: true },
+  });
+
+  const existingRecords = await prisma.feeRecord.findMany({
+    where: {
+      feeType: 'MONTHLY',
+      billingMonth,
+      studentId: { in: unbilledStudents.map((s) => s.id) },
+    },
+    select: { studentId: true },
+  });
+
+  const alreadyHasRecord = new Set(existingRecords.map((r) => r.studentId));
+  const recordsToCreate = unbilledStudents
+    .filter((s) => !alreadyHasRecord.has(s.id))
+    .map((s) => ({
+      studentId: s.id,
+      feeStructureId: structure?.id ?? null,
+      feeType: 'MONTHLY' as const,
+      billingMonth,
+      billingLabel,
+      amount: s.monthlyFee,
+      dueDate,
+      status: 'PENDING' as const,
+    }));
+
+  await prisma.$transaction(async (tx) => {
+    if (recordsToCreate.length > 0) {
+      await tx.feeRecord.createMany({ data: recordsToCreate });
+    }
+
+    await tx.student.updateMany({
+      where: { id: { in: unbilledStudents.map((s) => s.id) } },
+      data: { lastBilledMonth: billingMonth },
+    });
+  });
+}
+
 export async function listFees(_req: AuthRequest, res: Response): Promise<void> {
   try {
+    await ensureCurrentMonthFees();
+
     const [feeRecords, students] = await Promise.all([
       prisma.feeRecord.findMany({
         where: { feeType: 'MONTHLY' },
@@ -62,6 +156,7 @@ export async function listFees(_req: AuthRequest, res: Response): Promise<void> 
           id: true,
           studentCode: true,
           fullName: true,
+          monthlyFee: true,
         },
       }),
     ]);
@@ -119,6 +214,8 @@ export async function listParentFees(
   }
 
   try {
+    await ensureCurrentMonthFees();
+
     const parentProfile = await prisma.parent.findUnique({
       where: { userId: req.user.userId },
       include: {
@@ -326,6 +423,43 @@ export async function confirmFeePayment(
     res.status(500).json({
       success: false,
       message: 'Failed to confirm payment.',
+    });
+  }
+}
+
+export async function deleteFeeRecord(
+  req: AuthRequest,
+  res: Response
+): Promise<void> {
+  const feeRecordId = String(req.params.id);
+
+  try {
+    const existing = await prisma.feeRecord.findUnique({
+      where: { id: feeRecordId },
+      select: { id: true },
+    });
+
+    if (!existing) {
+      res.status(404).json({
+        success: false,
+        message: 'Fee record not found.',
+      });
+      return;
+    }
+
+    await prisma.feeRecord.delete({
+      where: { id: feeRecordId },
+    });
+
+    res.status(200).json({
+      success: true,
+      message: 'Fee record deleted successfully.',
+    });
+  } catch (error) {
+    console.error('deleteFeeRecord error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to delete fee record.',
     });
   }
 }

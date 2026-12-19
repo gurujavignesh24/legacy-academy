@@ -2,6 +2,7 @@ import { Router } from 'express';
 import {
   confirmFeePayment,
   createFeeRecord,
+  deleteFeeRecord,
   listFees,
   listParentFees,
 } from '../controllers/fee.controller';
@@ -18,5 +19,6 @@ router.use(authenticate, requireRole('ADMIN'));
 router.get('/', listFees);
 router.post('/', createFeeRecord);
 router.post('/:id/confirm-payment', confirmFeePayment);
+router.delete('/:id', deleteFeeRecord);
 
 export default router;

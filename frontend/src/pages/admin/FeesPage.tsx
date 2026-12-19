@@ -8,6 +8,7 @@ import {
   Loader2,
   Plus,
   Search,
+  Trash2,
   X,
 } from 'lucide-react';
 import StatusBadge from '../../components/StatusBadge';
@@ -35,9 +36,26 @@ interface StudentOption {
   id: string;
   studentCode: string;
   fullName: string;
+  monthlyFee?: number;
+}
+
+function getDefaultBillingFields() {
+  const now = new Date();
+  const year = now.getFullYear();
+  const monthNumber = String(now.getMonth() + 1).padStart(2, '0');
+  const label = now.toLocaleString('en-IN', {
+    month: 'long',
+    year: 'numeric',
+  });
+  return {
+    billingLabel: label,
+    dueDate: `${year}-${monthNumber}-10`,
+  };
 }
 
 export default function FeesPage() {
+  const defaults = useMemo(() => getDefaultBillingFields(), []);
+
   const [students, setStudents] = useState<StudentOption[]>([]);
   const [fees, setFees] = useState<FeeRecordItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -56,12 +74,16 @@ export default function FeesPage() {
   );
   const [referenceNote, setReferenceNote] = useState('');
 
+  // Delete Fee Modal state
+  const [feeToDelete, setFeeToDelete] = useState<FeeRecordItem | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+
   // Add Monthly Fee Modal state
   const [showAddModal, setShowAddModal] = useState(false);
   const [newStudentId, setNewStudentId] = useState('');
-  const [newBillingLabel, setNewBillingLabel] = useState('January 2027');
+  const [newBillingLabel, setNewBillingLabel] = useState(defaults.billingLabel);
   const [newAmount, setNewAmount] = useState('500');
-  const [newDueDate, setNewDueDate] = useState('2027-01-10');
+  const [newDueDate, setNewDueDate] = useState(defaults.dueDate);
 
   useEffect(() => {
     let mounted = true;
@@ -78,6 +100,7 @@ export default function FeesPage() {
         setStudents(res.data.students);
         if (res.data.students.length > 0) {
           setNewStudentId(res.data.students[0].id);
+          setNewAmount(String(res.data.students[0].monthlyFee ?? 500));
         }
       })
       .catch((err) => {
@@ -176,6 +199,25 @@ export default function FeesPage() {
     }
   };
 
+  const handleDeleteFee = async () => {
+    if (!feeToDelete) return;
+    setDeletingId(feeToDelete.id);
+    setError('');
+
+    try {
+      await api.delete(`/fees/${feeToDelete.id}`);
+      setFees((prev) => prev.filter((item) => item.id !== feeToDelete.id));
+      setFeeToDelete(null);
+    } catch (err) {
+      const msg = axios.isAxiosError(err)
+        ? (err.response?.data as { message?: string })?.message
+        : undefined;
+      setError(msg || 'Failed to delete fee record.');
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
   const filteredFees = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return fees.filter((item) => {
@@ -217,8 +259,7 @@ export default function FeesPage() {
             Monthly Fees &amp; Payment Records
           </h2>
           <p className="text-sm text-legacy-muted">
-            Track monthly training dues with verified direct UPI/Cash payment
-            confirmation
+            Auto-generated on the 1st of every month for all active students
           </p>
         </div>
 
@@ -350,8 +391,8 @@ export default function FeesPage() {
                 </p>
               </div>
 
-              <div className="flex items-center justify-between md:justify-end gap-4 shrink-0">
-                <span className="text-base font-extrabold text-legacy-black tabular-nums">
+              <div className="flex items-center justify-between md:justify-end gap-2.5 shrink-0">
+                <span className="text-base font-extrabold text-legacy-black tabular-nums mr-1.5">
                   ₹{fee.amount.toLocaleString('en-IN')}
                 </span>
 
@@ -375,6 +416,16 @@ export default function FeesPage() {
                     <span>Confirm Payment</span>
                   </button>
                 )}
+
+                <button
+                  type="button"
+                  aria-label={`Delete fee record for ${fee.studentName}`}
+                  title="Remove fee record (absent / wrong entry)"
+                  onClick={() => setFeeToDelete(fee)}
+                  className="inline-flex items-center justify-center h-10 w-10 rounded-lg border border-red-200 bg-white text-legacy-red hover:bg-legacy-red hover:text-white transition-colors cursor-pointer"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
               </div>
             </div>
           ))
@@ -499,7 +550,14 @@ export default function FeesPage() {
                 </label>
                 <select
                   value={newStudentId}
-                  onChange={(e) => setNewStudentId(e.target.value)}
+                  onChange={(e) => {
+                    const selectedId = e.target.value;
+                    setNewStudentId(selectedId);
+                    const found = students.find((s) => s.id === selectedId);
+                    if (found?.monthlyFee) {
+                      setNewAmount(String(found.monthlyFee));
+                    }
+                  }}
                   className="w-full h-11 px-3 rounded-lg border border-gray-300 bg-white text-sm focus:outline-none focus:border-legacy-black"
                 >
                   {students.map((s) => (
@@ -570,6 +628,64 @@ export default function FeesPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Fee Confirmation Modal */}
+      {feeToDelete && (
+        <div className="fixed inset-0 z-[60] bg-black/60 flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-gray-200 p-6 space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-full bg-red-100 text-legacy-red flex items-center justify-center shrink-0">
+                <Trash2 className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-legacy-black">
+                  Remove Fee Record?
+                </h3>
+                <p className="text-sm text-legacy-muted mt-1">
+                  Delete the{' '}
+                  <strong className="text-legacy-black">
+                    ₹{feeToDelete.amount.toLocaleString('en-IN')}
+                  </strong>{' '}
+                  ({feeToDelete.billingLabel}) fee record for{' '}
+                  <strong className="text-legacy-black">
+                    {feeToDelete.studentName}
+                  </strong>
+                  ? It will not be re-added for this month.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={deletingId === feeToDelete.id}
+                onClick={() => setFeeToDelete(null)}
+                className="h-10 px-4 rounded-lg border border-gray-300 bg-white text-xs font-semibold text-legacy-black hover:bg-gray-50 disabled:opacity-60 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deletingId === feeToDelete.id}
+                onClick={handleDeleteFee}
+                className="inline-flex items-center gap-1.5 h-10 px-4 rounded-lg bg-legacy-red text-white text-xs font-semibold hover:bg-legacy-red-hover disabled:opacity-60 cursor-pointer"
+              >
+                {deletingId === feeToDelete.id ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Deleting...</span>
+                  </>
+                ) : (
+                  <>
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Yes, Delete</span>
+                  </>
+                )}
+              </button>
+            </div>
           </div>
         </div>
       )}

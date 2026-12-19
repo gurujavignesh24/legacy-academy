@@ -57,6 +57,7 @@ const admissionSchema = z.object({
   beltLevel: z.string().min(1, 'Belt level is required'),
   batchId: z.string().min(1, 'Please select a batch'),
   admissionDate: z.string().min(1, 'Admission date is required'),
+  monthlyFee: z.number().int().nonnegative().optional().default(500),
   parentName: z.string().trim().min(2, 'Parent full name is required'),
   parentPhone: z
     .string()
@@ -72,6 +73,13 @@ const admissionSchema = z.object({
 
 const statusUpdateSchema = z.object({
   status: z.enum(['ACTIVE', 'INACTIVE']),
+});
+
+const monthlyFeeUpdateSchema = z.object({
+  monthlyFee: z
+    .number()
+    .int()
+    .nonnegative('Monthly fee must be 0 or greater'),
 });
 
 async function generateNextStudentCode(): Promise<string> {
@@ -164,6 +172,7 @@ export async function listStudents(_req: AuthRequest, res: Response): Promise<vo
           ? `${student.batch.name} (${student.batch.timing})`
           : 'Unassigned',
         admissionDate: formatDateOnly(student.admissionDate),
+        monthlyFee: student.monthlyFee,
         parentId: student.parentId,
         parentName: student.parent.user.fullName,
         parentPhone: student.parent.user.phone,
@@ -365,6 +374,7 @@ export async function createStudentAdmission(
           gender: normalizedGender,
           currentBelt: normalizedBelt,
           admissionDate: admissionDateObj,
+          monthlyFee: data.monthlyFee,
           photoUrl: data.photoUrl || null,
           address: data.address || 'Visakhapatnam',
           emergencyContact: data.emergencyContact || data.parentPhone,
@@ -423,6 +433,7 @@ export async function createStudentAdmission(
         batchName: result.student.batch
           ? `${result.student.batch.name} (${result.student.batch.timing})`
           : 'Unassigned',
+        monthlyFee: result.student.monthlyFee,
         parentName: result.student.parent.user.fullName,
         parentPhone: result.student.parent.user.phone,
       },
@@ -464,6 +475,42 @@ export async function updateStudentStatus(
     });
   } catch (error) {
     console.error('updateStudentStatus error:', error);
+    res.status(404).json({
+      success: false,
+      message: 'Student not found.',
+    });
+  }
+}
+
+export async function updateStudentFee(
+  req: AuthRequest,
+  res: Response
+): Promise<void> {
+  const studentId = String(req.params.id);
+  const parsed = monthlyFeeUpdateSchema.safeParse(req.body);
+
+  if (!parsed.success) {
+    res.status(400).json({
+      success: false,
+      message:
+        parsed.error.issues[0]?.message || 'Monthly fee must be 0 or greater.',
+    });
+    return;
+  }
+
+  try {
+    const updated = await prisma.student.update({
+      where: { id: studentId },
+      data: { monthlyFee: parsed.data.monthlyFee },
+      select: { id: true, studentCode: true, monthlyFee: true },
+    });
+
+    res.status(200).json({
+      success: true,
+      student: updated,
+    });
+  } catch (error) {
+    console.error('updateStudentFee error:', error);
     res.status(404).json({
       success: false,
       message: 'Student not found.',

@@ -193,6 +193,8 @@ model Student {
   emergencyContact String?
   medicalNotes     String?
   status           StudentStatus @default(ACTIVE)
+  monthlyFee       Int           @default(500)
+  lastBilledMonth  String?
   parentId         String
   batchId          String?
   createdAt        DateTime      @default(now())
