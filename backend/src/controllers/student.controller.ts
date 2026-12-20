@@ -134,6 +134,7 @@ export async function listStudents(_req: AuthRequest, res: Response): Promise<vo
             },
           },
           feeRecords: {
+            where: { feeType: 'MONTHLY' },
             select: { status: true },
           },
           attendances: {
