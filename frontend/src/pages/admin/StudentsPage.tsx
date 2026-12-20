@@ -593,7 +593,7 @@ export default function StudentsPage() {
       const res = await api.post<{
         success: boolean;
         entry: BeltHistoryEntry;
-        updatedBeltLevel?: string;
+        updatedBeltLevel?: StudentWithFee['beltLevel'];
       }>(`/students/${selectedStudent.id}/belt-history`, {
         beltLevel: beltForm.beltLevel,
         achievedDate: beltForm.achievedDate,
