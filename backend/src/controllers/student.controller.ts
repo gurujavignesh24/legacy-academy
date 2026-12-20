@@ -71,8 +71,22 @@ const admissionSchema = z.object({
   admissionFee: z.number().int().nonnegative().optional().default(1500),
 });
 
+const updateStudentSchema = z.object({
+  fullName: z.string().trim().min(2, 'Student full name is required'),
+  dateOfBirth: z.string().min(1, 'Date of birth is required'),
+  gender: z.enum(['Male', 'Female', 'Other', 'MALE', 'FEMALE', 'OTHER']),
+  beltLevel: z.string().min(1, 'Belt level is required'),
+  batchId: z.string().optional().default(''),
+  status: z.enum(['ACTIVE', 'INACTIVE', 'ON_LEAVE']),
+  monthlyFee: z.number().int().nonnegative('Monthly fee must be 0 or greater'),
+  emergencyContact: z.string().trim().optional().default(''),
+  address: z.string().trim().optional().default(''),
+  medicalNotes: z.string().trim().optional().default(''),
+  photoUrl: z.string().nullable().optional(),
+});
+
 const statusUpdateSchema = z.object({
-  status: z.enum(['ACTIVE', 'INACTIVE']),
+  status: z.enum(['ACTIVE', 'INACTIVE', 'ON_LEAVE']),
 });
 
 const monthlyFeeUpdateSchema = z.object({
@@ -448,6 +462,141 @@ export async function createStudentAdmission(
   }
 }
 
+export async function updateStudent(
+  req: AuthRequest,
+  res: Response
+): Promise<void> {
+  const studentId = String(req.params.id);
+  const parsed = updateStudentSchema.safeParse(req.body);
+
+  if (!parsed.success) {
+    res.status(400).json({
+      success: false,
+      message: parsed.error.issues[0]?.message || 'Invalid student details.',
+    });
+    return;
+  }
+
+  const data = parsed.data;
+  const normalizedBelt = LABEL_TO_BELT[data.beltLevel];
+  const normalizedGender = LABEL_TO_GENDER[data.gender];
+
+  if (!normalizedBelt) {
+    res.status(400).json({
+      success: false,
+      message: 'Invalid belt level selected.',
+    });
+    return;
+  }
+
+  try {
+    if (data.batchId) {
+      const batch = await prisma.batch.findUnique({
+        where: { id: data.batchId },
+        select: { id: true },
+      });
+      if (!batch) {
+        res.status(400).json({
+          success: false,
+          message: 'Selected batch was not found.',
+        });
+        return;
+      }
+    }
+
+    const now = new Date();
+    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+
+    const updated = await prisma.student.update({
+      where: { id: studentId },
+      data: {
+        fullName: data.fullName,
+        dateOfBirth: new Date(data.dateOfBirth),
+        gender: normalizedGender,
+        currentBelt: normalizedBelt,
+        batchId: data.batchId || null,
+        status: data.status as StudentStatus,
+        monthlyFee: data.monthlyFee,
+        emergencyContact: data.emergencyContact || null,
+        address: data.address || null,
+        medicalNotes: data.medicalNotes || 'None',
+        ...(data.photoUrl !== undefined ? { photoUrl: data.photoUrl } : {}),
+      },
+      include: {
+        batch: true,
+        parent: {
+          include: {
+            user: {
+              select: {
+                fullName: true,
+                phone: true,
+                email: true,
+              },
+            },
+          },
+        },
+        feeRecords: {
+          where: { feeType: 'MONTHLY' },
+          select: { status: true },
+        },
+        attendances: {
+          where: { date: { gte: monthStart } },
+          select: { status: true },
+        },
+      },
+    });
+
+    const totalAttendance = updated.attendances.length;
+    const presentCount = updated.attendances.filter(
+      (a) => a.status === 'PRESENT'
+    ).length;
+    const monthlyAttendancePct =
+      totalAttendance > 0
+        ? Math.round((presentCount / totalAttendance) * 100)
+        : updated.status === 'ACTIVE'
+          ? 100
+          : 0;
+
+    res.status(200).json({
+      success: true,
+      student: {
+        id: updated.id,
+        studentCode: updated.studentCode,
+        fullName: updated.fullName,
+        dateOfBirth: formatDateOnly(updated.dateOfBirth),
+        gender: GENDER_TO_LABEL[updated.gender],
+        beltLevel: BELT_TO_LABEL[updated.currentBelt],
+        batchId: updated.batchId ?? '',
+        batchName: updated.batch
+          ? `${updated.batch.name} (${updated.batch.timing})`
+          : 'Unassigned',
+        admissionDate: formatDateOnly(updated.admissionDate),
+        monthlyFee: updated.monthlyFee,
+        parentId: updated.parentId,
+        parentName: updated.parent.user.fullName,
+        parentPhone: updated.parent.user.phone,
+        parentEmail: updated.parent.user.email ?? 'Not provided',
+        emergencyContact:
+          updated.emergencyContact ||
+          updated.parent.emergencyPhone ||
+          updated.parent.user.phone,
+        address: updated.address || updated.parent.address || 'Visakhapatnam',
+        medicalNotes: updated.medicalNotes || 'None',
+        photoUrl: updated.photoUrl ?? undefined,
+        status: updated.status,
+        feeStatus: deriveFeeStatus(updated.feeRecords.map((f) => f.status)),
+        monthlyAttendancePct,
+      },
+    });
+  } catch (error) {
+    console.error('updateStudent error:', error);
+    res.status(404).json({
+      success: false,
+      message: 'Student not found or could not be updated.',
+    });
+  }
+}
+
 export async function updateStudentStatus(
   req: AuthRequest,
   res: Response
@@ -458,7 +607,7 @@ export async function updateStudentStatus(
   if (!parsed.success) {
     res.status(400).json({
       success: false,
-      message: 'Status must be ACTIVE or INACTIVE.',
+      message: 'Status must be ACTIVE, INACTIVE, or ON_LEAVE.',
     });
     return;
   }

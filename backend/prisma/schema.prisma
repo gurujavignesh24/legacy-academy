@@ -36,6 +36,7 @@ enum BeltLevel {
 enum StudentStatus {
   ACTIVE
   INACTIVE
+  ON_LEAVE
 }
 
 enum AttendanceStatus {

@@ -4,6 +4,7 @@ import {
   deleteStudent,
   getAdmissionFormOptions,
   listStudents,
+  updateStudent,
   updateStudentFee,
   updateStudentStatus,
 } from '../controllers/student.controller';
@@ -17,6 +18,7 @@ router.use(authenticate, requireRole('ADMIN'));
 router.get('/', listStudents);
 router.get('/form-options', getAdmissionFormOptions);
 router.post('/', createStudentAdmission);
+router.patch('/:id', updateStudent);
 router.patch('/:id/status', updateStudentStatus);
 router.patch('/:id/monthly-fee', updateStudentFee);
 router.delete('/:id', deleteStudent);

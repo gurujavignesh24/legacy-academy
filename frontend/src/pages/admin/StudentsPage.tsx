@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
-import type { FormEvent } from 'react';
+import type { ChangeEvent, FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import axios from 'axios';
 import {
   AlertCircle,
   Award,
+  Camera,
   Check,
   ClipboardCheck,
   CreditCard,
@@ -12,13 +13,12 @@ import {
   Loader2,
   Mail,
   Medal,
+  Pencil,
   Phone,
   Search,
   Trash2,
   Trophy,
-  UserCheck,
   UserPlus,
-  UserX,
   X,
 } from 'lucide-react';
 import StatusBadge from '../../components/StatusBadge';
@@ -26,8 +26,25 @@ import api from '../../services/api';
 import { BELT_LEVELS } from '../../types/academy.types';
 import type { BatchOption, StudentRecord } from '../../types/academy.types';
 
-interface StudentWithFee extends StudentRecord {
+type StudentStatusValue = 'ACTIVE' | 'INACTIVE' | 'ON_LEAVE';
+
+interface StudentWithFee extends Omit<StudentRecord, 'status'> {
+  status: StudentStatusValue;
   monthlyFee?: number;
+}
+
+interface EditStudentFormState {
+  fullName: string;
+  dateOfBirth: string;
+  gender: 'Male' | 'Female' | 'Other';
+  beltLevel: string;
+  batchId: string;
+  status: StudentStatusValue;
+  monthlyFee: string;
+  emergencyContact: string;
+  address: string;
+  medicalNotes: string;
+  photoUrl: string;
 }
 
 type ProfileTab =
@@ -37,6 +54,19 @@ type ProfileTab =
   | 'fees'
   | 'tournaments'
   | 'achievements';
+
+function getStatusBadgeVariant(
+  status: StudentStatusValue
+): 'success' | 'warning' | 'neutral' {
+  if (status === 'ACTIVE') return 'success';
+  if (status === 'ON_LEAVE') return 'warning';
+  return 'neutral';
+}
+
+function getStatusLabel(status: StudentStatusValue): string {
+  if (status === 'ON_LEAVE') return 'ON LEAVE';
+  return status;
+}
 
 export default function StudentsPage() {
   const [students, setStudents] = useState<StudentWithFee[]>([]);
@@ -54,10 +84,29 @@ export default function StudentsPage() {
   const [savingFee, setSavingFee] = useState(false);
   const [feeSaveMessage, setFeeSaveMessage] = useState('');
 
+  // Full Student Edit Modal state
+  const [editingStudent, setEditingStudent] = useState<StudentWithFee | null>(
+    null
+  );
+  const [editForm, setEditForm] = useState<EditStudentFormState>({
+    fullName: '',
+    dateOfBirth: '',
+    gender: 'Male',
+    beltLevel: 'White Belt',
+    batchId: '',
+    status: 'ACTIVE',
+    monthlyFee: '500',
+    emergencyContact: '',
+    address: '',
+    medicalNotes: '',
+    photoUrl: '',
+  });
+  const [savingEdit, setSavingEdit] = useState(false);
+
   const [searchQuery, setSearchQuery] = useState('');
   const [batchFilter, setBatchFilter] = useState('ALL');
   const [beltFilter, setBeltFilter] = useState('ALL');
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'INACTIVE'>(
+  const [statusFilter, setStatusFilter] = useState<'ALL' | StudentStatusValue>(
     'ALL'
   );
   const [selectedStudentId, setSelectedStudentId] = useState<string | null>(
@@ -122,8 +171,11 @@ export default function StudentsPage() {
     [students, selectedStudentId]
   );
 
-  const toggleStudentStatus = async (student: StudentWithFee) => {
-    const nextStatus = student.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
+  const handleStatusChange = async (
+    student: StudentWithFee,
+    nextStatus: StudentStatusValue
+  ) => {
+    if (student.status === nextStatus) return;
     setUpdatingStatusId(student.id);
     setError('');
 
@@ -141,6 +193,89 @@ export default function StudentsPage() {
       setError(msg || 'Unable to update student status.');
     } finally {
       setUpdatingStatusId(null);
+    }
+  };
+
+  const openEditModal = (student: StudentWithFee) => {
+    setEditingStudent(student);
+    setEditForm({
+      fullName: student.fullName,
+      dateOfBirth: student.dateOfBirth,
+      gender: student.gender,
+      beltLevel: student.beltLevel,
+      batchId: student.batchId || '',
+      status: student.status,
+      monthlyFee: String(student.monthlyFee ?? 500),
+      emergencyContact: student.emergencyContact || '',
+      address: student.address || '',
+      medicalNotes: student.medicalNotes === 'None' ? '' : student.medicalNotes || '',
+      photoUrl: student.photoUrl || '',
+    });
+    setError('');
+  };
+
+  const handleEditPhotoChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 2 * 1024 * 1024) {
+      setError('Photo must be smaller than 2 MB.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setEditForm((prev) => ({ ...prev, photoUrl: reader.result as string }));
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleSaveStudentEdit = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!editingStudent) return;
+
+    const numericFee = Number(editForm.monthlyFee);
+    if (Number.isNaN(numericFee) || numericFee < 0) {
+      setError('Monthly fee must be 0 or greater.');
+      return;
+    }
+
+    setSavingEdit(true);
+    setError('');
+
+    try {
+      const res = await api.patch<{
+        success: boolean;
+        student: StudentWithFee;
+      }>(`/students/${editingStudent.id}`, {
+        fullName: editForm.fullName.trim(),
+        dateOfBirth: editForm.dateOfBirth,
+        gender: editForm.gender,
+        beltLevel: editForm.beltLevel,
+        batchId: editForm.batchId,
+        status: editForm.status,
+        monthlyFee: Math.round(numericFee),
+        emergencyContact: editForm.emergencyContact.trim(),
+        address: editForm.address.trim(),
+        medicalNotes: editForm.medicalNotes.trim() || 'None',
+        photoUrl: editForm.photoUrl || null,
+      });
+
+      const updated = res.data.student;
+      setStudents((prev) =>
+        prev.map((s) => (s.id === updated.id ? updated : s))
+      );
+      if (selectedStudentId === updated.id) {
+        setEditingFeeValue(String(updated.monthlyFee ?? 500));
+      }
+      setEditingStudent(null);
+    } catch (err) {
+      const msg = axios.isAxiosError(err)
+        ? (err.response?.data as { message?: string })?.message
+        : undefined;
+      setError(msg || 'Unable to save student changes.');
+    } finally {
+      setSavingEdit(false);
     }
   };
 
@@ -305,12 +440,13 @@ export default function StudentsPage() {
             aria-label="Filter by Status"
             value={statusFilter}
             onChange={(e) =>
-              setStatusFilter(e.target.value as 'ALL' | 'ACTIVE' | 'INACTIVE')
+              setStatusFilter(e.target.value as 'ALL' | StudentStatusValue)
             }
             className="w-full h-11 px-3 rounded-lg border border-gray-300 bg-white text-sm focus:outline-none focus:border-legacy-black"
           >
             <option value="ALL">All Statuses</option>
             <option value="ACTIVE">Active Only</option>
+            <option value="ON_LEAVE">On Leave Only</option>
             <option value="INACTIVE">Inactive Only</option>
           </select>
         </div>
@@ -404,10 +540,8 @@ export default function StudentsPage() {
                       </td>
                       <td className="py-3.5 px-4">
                         <StatusBadge
-                          label={student.status}
-                          variant={
-                            student.status === 'ACTIVE' ? 'success' : 'neutral'
-                          }
+                          label={getStatusLabel(student.status)}
+                          variant={getStatusBadgeVariant(student.status)}
                         />
                       </td>
                       <td className="py-3.5 px-4 text-right">
@@ -467,8 +601,8 @@ export default function StudentsPage() {
                     </div>
                   </div>
                   <StatusBadge
-                    label={student.status}
-                    variant={student.status === 'ACTIVE' ? 'success' : 'neutral'}
+                    label={getStatusLabel(student.status)}
+                    variant={getStatusBadgeVariant(student.status)}
                   />
                 </div>
 
@@ -552,33 +686,37 @@ export default function StudentsPage() {
             <div className="px-5 py-3 bg-gray-50 border-b border-gray-200 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2">
                 <StatusBadge
-                  label={selectedStudent.status}
-                  variant={
-                    selectedStudent.status === 'ACTIVE' ? 'success' : 'neutral'
-                  }
+                  label={getStatusLabel(selectedStudent.status)}
+                  variant={getStatusBadgeVariant(selectedStudent.status)}
                 />
                 <span className="text-xs text-legacy-muted">
                   Admitted {selectedStudent.admissionDate}
                 </span>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  aria-label="Change student status"
+                  disabled={updatingStatusId === selectedStudent.id}
+                  value={selectedStudent.status}
+                  onChange={(e) =>
+                    handleStatusChange(
+                      selectedStudent,
+                      e.target.value as StudentStatusValue
+                    )
+                  }
+                  className="h-9 px-2.5 rounded-lg border border-gray-300 bg-white text-xs font-semibold text-legacy-black focus:outline-none focus:border-legacy-black disabled:opacity-60 cursor-pointer"
+                >
+                  <option value="ACTIVE">Active (Billed)</option>
+                  <option value="ON_LEAVE">On Leave (Paused)</option>
+                  <option value="INACTIVE">Inactive</option>
+                </select>
                 <button
                   type="button"
-                  disabled={updatingStatusId === selectedStudent.id}
-                  onClick={() => toggleStudentStatus(selectedStudent)}
-                  className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-gray-300 bg-white text-xs font-semibold text-legacy-black hover:bg-gray-100 disabled:opacity-60 cursor-pointer"
+                  onClick={() => openEditModal(selectedStudent)}
+                  className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-gray-300 bg-white text-xs font-semibold text-legacy-black hover:bg-legacy-black hover:text-white transition-colors cursor-pointer"
                 >
-                  {selectedStudent.status === 'ACTIVE' ? (
-                    <>
-                      <UserX className="w-3.5 h-3.5 text-legacy-red" />
-                      <span>Mark Inactive</span>
-                    </>
-                  ) : (
-                    <>
-                      <UserCheck className="w-3.5 h-3.5 text-green-600" />
-                      <span>Reactivate</span>
-                    </>
-                  )}
+                  <Pencil className="w-3.5 h-3.5" />
+                  <span>Edit</span>
                 </button>
                 <button
                   type="button"
@@ -753,6 +891,14 @@ export default function StudentsPage() {
                     />
                   </div>
 
+                  {selectedStudent.status === 'ON_LEAVE' && (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+                      This student is currently <strong>ON LEAVE</strong>.
+                      Automatic monthly billing is paused until you switch them
+                      back to <strong>ACTIVE</strong>.
+                    </div>
+                  )}
+
                   <form
                     onSubmit={handleUpdateMonthlyFee}
                     className="p-4 rounded-xl border border-gray-200 space-y-3"
@@ -832,6 +978,291 @@ export default function StudentsPage() {
                 </div>
               )}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Full Edit Student Modal */}
+      {editingStudent && (
+        <div className="fixed inset-0 z-[60] bg-black/60 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="w-full max-w-lg bg-white rounded-2xl shadow-2xl border border-gray-200 p-6 my-8">
+            <div className="flex items-center justify-between mb-4">
+              <div>
+                <h3 className="text-lg font-bold text-legacy-black">
+                  Edit Student Profile
+                </h3>
+                <p className="text-xs font-mono text-legacy-muted">
+                  {editingStudent.studentCode}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close edit modal"
+                onClick={() => setEditingStudent(null)}
+                className="p-1 text-gray-400 hover:text-legacy-black cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveStudentEdit} className="space-y-4">
+              {/* Photo Upload */}
+              <div className="flex items-center gap-4">
+                {editForm.photoUrl ? (
+                  <img
+                    src={editForm.photoUrl}
+                    alt={editForm.fullName}
+                    className="w-14 h-14 rounded-full object-cover border border-gray-200 shrink-0"
+                  />
+                ) : (
+                  <div className="w-14 h-14 rounded-full bg-legacy-black text-white text-lg font-bold flex items-center justify-center shrink-0">
+                    {(editForm.fullName || 'S').charAt(0).toUpperCase()}
+                  </div>
+                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-gray-300 bg-white text-xs font-semibold text-legacy-black hover:bg-gray-50 cursor-pointer">
+                    <Camera className="w-3.5 h-3.5" />
+                    <span>Change Photo</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={handleEditPhotoChange}
+                      className="hidden"
+                    />
+                  </label>
+                  {editForm.photoUrl && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditForm((prev) => ({ ...prev, photoUrl: '' }))
+                      }
+                      className="h-9 px-3 rounded-lg border border-red-200 text-xs font-semibold text-legacy-red hover:bg-red-50 cursor-pointer"
+                    >
+                      Remove
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-legacy-black mb-1">
+                    Full Name *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editForm.fullName}
+                    onChange={(e) =>
+                      setEditForm((prev) => ({
+                        ...prev,
+                        fullName: e.target.value,
+                      }))
+                    }
+                    className="w-full h-10 px-3 rounded-lg border border-gray-300 text-sm focus:outline-none focus:border-legacy-black"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-legacy-black mb-1">
+                    Date of Birth *
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={editForm.dateOfBirth}
+                    onChange={(e) =>
+                      setEditForm((prev) => ({
+                        ...prev,
+                        dateOfBirth: e.target.value,
+                      }))
+                    }
+                    className="w-full h-10 px-3 rounded-lg border border-gray-300 text-sm focus:outline-none focus:border-legacy-black"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-legacy-black mb-1">
+                    Gender *
+                  </label>
+                  <select
+                    value={editForm.gender}
+                    onChange={(e) =>
+                      setEditForm((prev) => ({
+                        ...prev,
+                        gender: e.target.value as 'Male' | 'Female' | 'Other',
+                      }))
+                    }
+                    className="w-full h-10 px-3 rounded-lg border border-gray-300 bg-white text-sm focus:outline-none focus:border-legacy-black"
+                  >
+                    <option value="Male">Male</option>
+                    <option value="Female">Female</option>
+                    <option value="Other">Other</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-legacy-black mb-1">
+                    Belt Level *
+                  </label>
+                  <select
+                    value={editForm.beltLevel}
+                    onChange={(e) =>
+                      setEditForm((prev) => ({
+                        ...prev,
+                        beltLevel: e.target.value,
+                      }))
+                    }
+                    className="w-full h-10 px-3 rounded-lg border border-gray-300 bg-white text-sm focus:outline-none focus:border-legacy-black"
+                  >
+                    {BELT_LEVELS.map((belt) => (
+                      <option key={belt} value={belt}>
+                        {belt}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-legacy-black mb-1">
+                    Assigned Batch
+                  </label>
+                  <select
+                    value={editForm.batchId}
+                    onChange={(e) =>
+                      setEditForm((prev) => ({
+                        ...prev,
+                        batchId: e.target.value,
+                      }))
+                    }
+                    className="w-full h-10 px-3 rounded-lg border border-gray-300 bg-white text-sm focus:outline-none focus:border-legacy-black"
+                  >
+                    <option value="">Unassigned</option>
+                    {batches.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-legacy-black mb-1">
+                    Status *
+                  </label>
+                  <select
+                    value={editForm.status}
+                    onChange={(e) =>
+                      setEditForm((prev) => ({
+                        ...prev,
+                        status: e.target.value as StudentStatusValue,
+                      }))
+                    }
+                    className="w-full h-10 px-3 rounded-lg border border-gray-300 bg-white text-sm focus:outline-none focus:border-legacy-black"
+                  >
+                    <option value="ACTIVE">Active (Billed)</option>
+                    <option value="ON_LEAVE">On Leave (Paused)</option>
+                    <option value="INACTIVE">Inactive</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-legacy-black mb-1">
+                    Monthly Fee (₹) *
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    required
+                    value={editForm.monthlyFee}
+                    onChange={(e) =>
+                      setEditForm((prev) => ({
+                        ...prev,
+                        monthlyFee: e.target.value,
+                      }))
+                    }
+                    className="w-full h-10 px-3 rounded-lg border border-gray-300 text-sm focus:outline-none focus:border-legacy-black"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-legacy-black mb-1">
+                    Emergency Contact
+                  </label>
+                  <input
+                    type="text"
+                    value={editForm.emergencyContact}
+                    onChange={(e) =>
+                      setEditForm((prev) => ({
+                        ...prev,
+                        emergencyContact: e.target.value,
+                      }))
+                    }
+                    className="w-full h-10 px-3 rounded-lg border border-gray-300 text-sm focus:outline-none focus:border-legacy-black"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-legacy-black mb-1">
+                    Address
+                  </label>
+                  <input
+                    type="text"
+                    value={editForm.address}
+                    onChange={(e) =>
+                      setEditForm((prev) => ({
+                        ...prev,
+                        address: e.target.value,
+                      }))
+                    }
+                    className="w-full h-10 px-3 rounded-lg border border-gray-300 text-sm focus:outline-none focus:border-legacy-black"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-legacy-black mb-1">
+                    Medical Notes
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Allergies, injuries, or leave blank for None"
+                    value={editForm.medicalNotes}
+                    onChange={(e) =>
+                      setEditForm((prev) => ({
+                        ...prev,
+                        medicalNotes: e.target.value,
+                      }))
+                    }
+                    className="w-full h-10 px-3 rounded-lg border border-gray-300 text-sm focus:outline-none focus:border-legacy-black"
+                  />
+                </div>
+              </div>
+
+              <div className="flex gap-2.5 pt-2">
+                <button
+                  type="button"
+                  disabled={savingEdit}
+                  onClick={() => setEditingStudent(null)}
+                  className="flex-1 h-11 rounded-lg border border-gray-300 text-sm font-semibold text-legacy-black hover:bg-gray-50 disabled:opacity-60 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingEdit}
+                  className="flex-1 h-11 rounded-lg bg-legacy-black text-white text-sm font-semibold hover:bg-gray-800 disabled:opacity-60 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  {savingEdit ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Saving...</span>
+                    </>
+                  ) : (
+                    <span>Save Changes</span>
+                  )}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
