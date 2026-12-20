@@ -9,15 +9,19 @@ import {
   Check,
   ClipboardCheck,
   CreditCard,
+  ExternalLink,
   Eye,
+  FileText,
   Loader2,
   Mail,
   Medal,
   Pencil,
   Phone,
+  Plus,
   Search,
   Trash2,
   Trophy,
+  Upload,
   UserPlus,
   X,
 } from 'lucide-react';
@@ -27,6 +31,8 @@ import { BELT_LEVELS } from '../../types/academy.types';
 import type { BatchOption, StudentRecord } from '../../types/academy.types';
 
 type StudentStatusValue = 'ACTIVE' | 'INACTIVE' | 'ON_LEAVE';
+type MedalValue = 'GOLD' | 'SILVER' | 'BRONZE' | 'PARTICIPATION';
+type PermissionValue = 'PENDING' | 'APPROVED' | 'DECLINED';
 
 interface StudentWithFee extends Omit<StudentRecord, 'status'> {
   status: StudentStatusValue;
@@ -45,6 +51,64 @@ interface EditStudentFormState {
   address: string;
   medicalNotes: string;
   photoUrl: string;
+}
+
+interface BeltHistoryEntry {
+  id: string;
+  beltLevel: string;
+  achievedDate: string;
+  certificateNumber: string;
+  certificateUrl: string;
+  remarks: string;
+}
+
+interface TournamentResultEntry {
+  id: string;
+  category: string;
+  medal: MedalValue;
+  certificateUrl: string;
+  remarks: string;
+}
+
+interface StudentTournamentRegistration {
+  id: string;
+  tournamentId: string;
+  tournamentName: string;
+  startDate: string;
+  venue: string;
+  level: string;
+  entryFee: number;
+  status: string;
+  categories: string[];
+  parentPermission: PermissionValue;
+  feePaid: boolean;
+  result: TournamentResultEntry | null;
+}
+
+interface AvailableTournamentOption {
+  id: string;
+  name: string;
+  startDate: string;
+  venue: string;
+  level: string;
+  entryFee: number;
+  status: string;
+}
+
+interface AchievementEntry {
+  id: string;
+  title: string;
+  eventName: string;
+  achievedDate: string;
+  category: string;
+  issuedBy: string;
+  certificateUrl: string;
+}
+
+interface CertificatePreviewState {
+  title: string;
+  subtitle?: string;
+  url: string;
 }
 
 type ProfileTab =
@@ -66,6 +130,30 @@ function getStatusBadgeVariant(
 function getStatusLabel(status: StudentStatusValue): string {
   if (status === 'ON_LEAVE') return 'ON LEAVE';
   return status;
+}
+
+function getMedalBadgeVariant(
+  medal: MedalValue
+): 'success' | 'warning' | 'neutral' | 'danger' {
+  if (medal === 'GOLD') return 'warning';
+  if (medal === 'SILVER') return 'neutral';
+  if (medal === 'BRONZE') return 'danger';
+  return 'success';
+}
+
+function getPermissionBadgeVariant(
+  status: PermissionValue
+): 'success' | 'warning' | 'danger' {
+  if (status === 'APPROVED') return 'success';
+  if (status === 'DECLINED') return 'danger';
+  return 'warning';
+}
+
+function isPdfDataUrl(url: string): boolean {
+  return (
+    url.startsWith('data:application/pdf') ||
+    url.toLowerCase().endsWith('.pdf')
+  );
 }
 
 export default function StudentsPage() {
@@ -103,6 +191,7 @@ export default function StudentsPage() {
   });
   const [savingEdit, setSavingEdit] = useState(false);
 
+  // Filters & Drawer state
   const [searchQuery, setSearchQuery] = useState('');
   const [batchFilter, setBatchFilter] = useState('ALL');
   const [beltFilter, setBeltFilter] = useState('ALL');
@@ -113,6 +202,69 @@ export default function StudentsPage() {
     null
   );
   const [activeTab, setActiveTab] = useState<ProfileTab>('personal');
+
+  // Certificate Viewer Modal
+  const [certPreview, setCertPreview] =
+    useState<CertificatePreviewState | null>(null);
+
+  // Belt History tab state
+  const [beltHistory, setBeltHistory] = useState<BeltHistoryEntry[]>([]);
+  const [loadingBelt, setLoadingBelt] = useState(false);
+  const [savingBelt, setSavingBelt] = useState(false);
+  const [beltForm, setBeltForm] = useState({
+    beltLevel: 'Yellow Belt',
+    achievedDate: new Date().toISOString().split('T')[0],
+    certificateNumber: '',
+    certificateUrl: '',
+    remarks: '',
+    updateCurrentBelt: true,
+  });
+
+  // Tournaments tab state
+  const [tournamentRegs, setTournamentRegs] = useState<
+    StudentTournamentRegistration[]
+  >([]);
+  const [availableTournaments, setAvailableTournaments] = useState<
+    AvailableTournamentOption[]
+  >([]);
+  const [loadingTournaments, setLoadingTournaments] = useState(false);
+  const [savingTournamentReg, setSavingTournamentReg] = useState(false);
+  const [togglingFeeRegId, setTogglingFeeRegId] = useState<string | null>(null);
+  const [regForm, setRegForm] = useState({
+    tournamentId: '',
+    kata: true,
+    kumite: false,
+    feePaid: false,
+  });
+
+  // Per-tournament result & certificate editor state
+  const [editingResultReg, setEditingResultReg] =
+    useState<StudentTournamentRegistration | null>(null);
+  const [resultForm, setResultForm] = useState<{
+    category: string;
+    medal: MedalValue;
+    certificateUrl: string;
+    remarks: string;
+  }>({
+    category: 'Kata',
+    medal: 'PARTICIPATION',
+    certificateUrl: '',
+    remarks: '',
+  });
+  const [savingResult, setSavingResult] = useState(false);
+
+  // Achievements tab state
+  const [achievements, setAchievements] = useState<AchievementEntry[]>([]);
+  const [loadingAchievements, setLoadingAchievements] = useState(false);
+  const [savingAchievement, setSavingAchievement] = useState(false);
+  const [achievementForm, setAchievementForm] = useState({
+    title: '',
+    eventName: '',
+    achievedDate: new Date().toISOString().split('T')[0],
+    category: '',
+    issuedBy: 'APIOSSKA',
+    certificateUrl: '',
+  });
 
   useEffect(() => {
     let mounted = true;
@@ -145,6 +297,73 @@ export default function StudentsPage() {
     };
   }, []);
 
+  // Load tab data whenever student or tab changes
+  useEffect(() => {
+    if (!selectedStudentId) return;
+    let mounted = true;
+
+    if (activeTab === 'belt') {
+      setLoadingBelt(true);
+      api
+        .get<{ success: boolean; history: BeltHistoryEntry[] }>(
+          `/students/${selectedStudentId}/belt-history`
+        )
+        .then((res) => {
+          if (mounted) setBeltHistory(res.data.history);
+        })
+        .catch(() => {
+          if (mounted) setError('Failed to load belt history.');
+        })
+        .finally(() => {
+          if (mounted) setLoadingBelt(false);
+        });
+    } else if (activeTab === 'tournaments') {
+      setLoadingTournaments(true);
+      api
+        .get<{
+          success: boolean;
+          registrations: StudentTournamentRegistration[];
+          availableTournaments: AvailableTournamentOption[];
+        }>(`/students/${selectedStudentId}/tournaments`)
+        .then((res) => {
+          if (!mounted) return;
+          setTournamentRegs(res.data.registrations);
+          setAvailableTournaments(res.data.availableTournaments);
+          if (res.data.availableTournaments.length > 0 && !regForm.tournamentId) {
+            setRegForm((prev) => ({
+              ...prev,
+              tournamentId: res.data.availableTournaments[0].id,
+            }));
+          }
+        })
+        .catch(() => {
+          if (mounted) setError('Failed to load tournament records.');
+        })
+        .finally(() => {
+          if (mounted) setLoadingTournaments(false);
+        });
+    } else if (activeTab === 'achievements') {
+      setLoadingAchievements(true);
+      api
+        .get<{ success: boolean; achievements: AchievementEntry[] }>(
+          `/students/${selectedStudentId}/achievements`
+        )
+        .then((res) => {
+          if (mounted) setAchievements(res.data.achievements);
+        })
+        .catch(() => {
+          if (mounted) setError('Failed to load achievements.');
+        })
+        .finally(() => {
+          if (mounted) setLoadingAchievements(false);
+        });
+    }
+
+    return () => {
+      mounted = false;
+    };
+  }, [selectedStudentId, activeTab]);
+
   const filteredStudents = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
     return students.filter((student) => {
@@ -170,6 +389,25 @@ export default function StudentsPage() {
     () => students.find((s) => s.id === selectedStudentId) ?? null,
     [students, selectedStudentId]
   );
+
+  const readCertificateFile = (
+    e: ChangeEvent<HTMLInputElement>,
+    onLoaded: (dataUrl: string) => void
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 3 * 1024 * 1024) {
+      setError('Certificate file must be smaller than 3 MB.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        onLoaded(reader.result);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
 
   const handleStatusChange = async (
     student: StudentWithFee,
@@ -208,7 +446,8 @@ export default function StudentsPage() {
       monthlyFee: String(student.monthlyFee ?? 500),
       emergencyContact: student.emergencyContact || '',
       address: student.address || '',
-      medicalNotes: student.medicalNotes === 'None' ? '' : student.medicalNotes || '',
+      medicalNotes:
+        student.medicalNotes === 'None' ? '' : student.medicalNotes || '',
       photoUrl: student.photoUrl || '',
     });
     setError('');
@@ -340,6 +579,231 @@ export default function StudentsPage() {
       setError(msg || 'Unable to delete student.');
     } finally {
       setDeletingId(null);
+    }
+  };
+
+  // --- Belt History Handlers ---
+  const handleAddBeltHistory = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!selectedStudent) return;
+    setSavingBelt(true);
+    setError('');
+
+    try {
+      const res = await api.post<{
+        success: boolean;
+        entry: BeltHistoryEntry;
+        updatedBeltLevel?: string;
+      }>(`/students/${selectedStudent.id}/belt-history`, {
+        beltLevel: beltForm.beltLevel,
+        achievedDate: beltForm.achievedDate,
+        certificateNumber: beltForm.certificateNumber.trim(),
+        certificateUrl: beltForm.certificateUrl || null,
+        remarks: beltForm.remarks.trim(),
+        updateCurrentBelt: beltForm.updateCurrentBelt,
+      });
+
+      setBeltHistory((prev) => [res.data.entry, ...prev]);
+      if (res.data.updatedBeltLevel) {
+        const nextBelt = res.data.updatedBeltLevel;
+        setStudents((prev) =>
+          prev.map((s) =>
+            s.id === selectedStudent.id ? { ...s, beltLevel: nextBelt } : s
+          )
+        );
+      }
+      setBeltForm({
+        beltLevel: beltForm.beltLevel,
+        achievedDate: new Date().toISOString().split('T')[0],
+        certificateNumber: '',
+        certificateUrl: '',
+        remarks: '',
+        updateCurrentBelt: true,
+      });
+    } catch (err) {
+      const msg = axios.isAxiosError(err)
+        ? (err.response?.data as { message?: string })?.message
+        : undefined;
+      setError(msg || 'Failed to add belt record.');
+    } finally {
+      setSavingBelt(false);
+    }
+  };
+
+  const handleDeleteBeltHistory = async (historyId: string) => {
+    if (!selectedStudent) return;
+    try {
+      await api.delete(
+        `/students/${selectedStudent.id}/belt-history/${historyId}`
+      );
+      setBeltHistory((prev) => prev.filter((h) => h.id !== historyId));
+    } catch {
+      setError('Failed to delete belt history entry.');
+    }
+  };
+
+  // --- Tournament Handlers ---
+  const handleRegisterTournament = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!selectedStudent || !regForm.tournamentId) return;
+
+    const categories: string[] = [];
+    if (regForm.kata) categories.push('Kata');
+    if (regForm.kumite) categories.push('Kumite');
+    if (categories.length === 0) {
+      setError('Please select at least Kata or Kumite.');
+      return;
+    }
+
+    setSavingTournamentReg(true);
+    setError('');
+
+    try {
+      const res = await api.post<{
+        success: boolean;
+        registration: StudentTournamentRegistration;
+      }>(`/students/${selectedStudent.id}/tournaments`, {
+        tournamentId: regForm.tournamentId,
+        categories,
+        feePaid: regForm.feePaid,
+      });
+
+      const saved = res.data.registration;
+      setTournamentRegs((prev) => {
+        const exists = prev.some((r) => r.id === saved.id);
+        return exists
+          ? prev.map((r) => (r.id === saved.id ? saved : r))
+          : [saved, ...prev];
+      });
+    } catch (err) {
+      const msg = axios.isAxiosError(err)
+        ? (err.response?.data as { message?: string })?.message
+        : undefined;
+      setError(msg || 'Failed to register student for tournament.');
+    } finally {
+      setSavingTournamentReg(false);
+    }
+  };
+
+  const handleToggleTournamentFee = async (
+    reg: StudentTournamentRegistration
+  ) => {
+    if (!selectedStudent) return;
+    setTogglingFeeRegId(reg.id);
+    setError('');
+
+    try {
+      const res = await api.patch<{
+        success: boolean;
+        registration: StudentTournamentRegistration;
+      }>(`/students/${selectedStudent.id}/tournaments/${reg.id}`, {
+        feePaid: !reg.feePaid,
+      });
+
+      setTournamentRegs((prev) =>
+        prev.map((r) => (r.id === reg.id ? res.data.registration : r))
+      );
+    } catch {
+      setError('Failed to update tournament fee status.');
+    } finally {
+      setTogglingFeeRegId(null);
+    }
+  };
+
+  const openResultEditor = (reg: StudentTournamentRegistration) => {
+    setEditingResultReg(reg);
+    setResultForm({
+      category: reg.result?.category || reg.categories.join(' & ') || 'Kata',
+      medal: reg.result?.medal || 'PARTICIPATION',
+      certificateUrl: reg.result?.certificateUrl || '',
+      remarks: reg.result?.remarks || '',
+    });
+  };
+
+  const handleSaveTournamentResult = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!selectedStudent || !editingResultReg) return;
+    setSavingResult(true);
+    setError('');
+
+    try {
+      const res = await api.put<{
+        success: boolean;
+        result: TournamentResultEntry;
+      }>(
+        `/students/${selectedStudent.id}/tournaments/${editingResultReg.id}/result`,
+        {
+          category: resultForm.category.trim(),
+          medal: resultForm.medal,
+          certificateUrl: resultForm.certificateUrl || null,
+          remarks: resultForm.remarks.trim(),
+        }
+      );
+
+      setTournamentRegs((prev) =>
+        prev.map((r) =>
+          r.id === editingResultReg.id ? { ...r, result: res.data.result } : r
+        )
+      );
+      setEditingResultReg(null);
+    } catch (err) {
+      const msg = axios.isAxiosError(err)
+        ? (err.response?.data as { message?: string })?.message
+        : undefined;
+      setError(msg || 'Failed to save tournament result.');
+    } finally {
+      setSavingResult(false);
+    }
+  };
+
+  // --- Achievement Handlers ---
+  const handleAddAchievement = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!selectedStudent) return;
+    setSavingAchievement(true);
+    setError('');
+
+    try {
+      const res = await api.post<{
+        success: boolean;
+        achievement: AchievementEntry;
+      }>(`/students/${selectedStudent.id}/achievements`, {
+        title: achievementForm.title.trim(),
+        eventName: achievementForm.eventName.trim(),
+        achievedDate: achievementForm.achievedDate,
+        category: achievementForm.category.trim(),
+        issuedBy: achievementForm.issuedBy.trim(),
+        certificateUrl: achievementForm.certificateUrl || null,
+      });
+
+      setAchievements((prev) => [res.data.achievement, ...prev]);
+      setAchievementForm({
+        title: '',
+        eventName: '',
+        achievedDate: new Date().toISOString().split('T')[0],
+        category: '',
+        issuedBy: 'APIOSSKA',
+        certificateUrl: '',
+      });
+    } catch (err) {
+      const msg = axios.isAxiosError(err)
+        ? (err.response?.data as { message?: string })?.message
+        : undefined;
+      setError(msg || 'Failed to save achievement.');
+    } finally {
+      setSavingAchievement(false);
+    }
+  };
+
+  const handleDeleteAchievement = async (achievementId: string) => {
+    if (!selectedStudent) return;
+    try {
+      await api.delete(
+        `/students/${selectedStudent.id}/achievements/${achievementId}`
+      );
+      setAchievements((prev) => prev.filter((a) => a.id !== achievementId));
+    } catch {
+      setError('Failed to delete achievement.');
     }
   };
 
@@ -756,6 +1220,7 @@ export default function StudentsPage() {
             </div>
 
             <div className="p-5 space-y-4 flex-1">
+              {/* PERSONAL TAB */}
               {activeTab === 'personal' && (
                 <div className="space-y-4">
                   <div className="grid grid-cols-2 gap-3 text-sm">
@@ -841,19 +1306,233 @@ export default function StudentsPage() {
                 </div>
               )}
 
+              {/* BELT HISTORY TAB */}
               {activeTab === 'belt' && (
-                <div className="p-4 rounded-xl border border-gray-200 space-y-3">
-                  <div className="flex items-center gap-2 text-sm font-bold text-legacy-black">
-                    <Award className="w-4 h-4 text-legacy-red" />
-                    <span>Current Rank: {selectedStudent.beltLevel}</span>
+                <div className="space-y-4">
+                  <div className="p-4 rounded-xl border border-gray-200 flex items-center justify-between">
+                    <div className="flex items-center gap-2 text-sm font-bold text-legacy-black">
+                      <Award className="w-4 h-4 text-legacy-red" />
+                      <span>Current Rank</span>
+                    </div>
+                    <StatusBadge
+                      label={selectedStudent.beltLevel}
+                      variant="neutral"
+                    />
                   </div>
-                  <p className="text-xs text-legacy-muted">
-                    Historical belt exam results and promotions recorded for
-                    this student appear here.
-                  </p>
+
+                  {/* Add Belt Promotion Form */}
+                  <form
+                    onSubmit={handleAddBeltHistory}
+                    className="p-4 rounded-xl border border-gray-200 bg-gray-50/70 space-y-3"
+                  >
+                    <p className="text-xs font-bold uppercase tracking-wide text-legacy-black">
+                      Record Belt Grade &amp; Certificate
+                    </p>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-semibold text-legacy-black mb-1">
+                          Obtained Belt *
+                        </label>
+                        <select
+                          value={beltForm.beltLevel}
+                          onChange={(e) =>
+                            setBeltForm((prev) => ({
+                              ...prev,
+                              beltLevel: e.target.value,
+                            }))
+                          }
+                          className="w-full h-10 px-2.5 rounded-lg border border-gray-300 bg-white text-xs font-semibold focus:outline-none focus:border-legacy-black"
+                        >
+                          {BELT_LEVELS.map((belt) => (
+                            <option key={belt} value={belt}>
+                              {belt}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-legacy-black mb-1">
+                          Grading Date *
+                        </label>
+                        <input
+                          type="date"
+                          required
+                          value={beltForm.achievedDate}
+                          onChange={(e) =>
+                            setBeltForm((prev) => ({
+                              ...prev,
+                              achievedDate: e.target.value,
+                            }))
+                          }
+                          className="w-full h-10 px-2.5 rounded-lg border border-gray-300 bg-white text-xs focus:outline-none focus:border-legacy-black"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-legacy-black mb-1">
+                          Certificate No.
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="e.g., APIOSSKA-2026-014"
+                          value={beltForm.certificateNumber}
+                          onChange={(e) =>
+                            setBeltForm((prev) => ({
+                              ...prev,
+                              certificateNumber: e.target.value,
+                            }))
+                          }
+                          className="w-full h-10 px-2.5 rounded-lg border border-gray-300 bg-white text-xs focus:outline-none focus:border-legacy-black"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-legacy-black mb-1">
+                          Certificate File (Image / PDF)
+                        </label>
+                        <label className="flex items-center justify-center gap-1.5 h-10 px-2.5 rounded-lg border border-dashed border-gray-400 bg-white text-xs font-semibold text-legacy-black hover:bg-gray-50 cursor-pointer">
+                          <Upload className="w-3.5 h-3.5" />
+                          <span>
+                            {beltForm.certificateUrl
+                              ? 'File Attached ✓'
+                              : 'Upload Certificate'}
+                          </span>
+                          <input
+                            type="file"
+                            accept="image/*,application/pdf"
+                            onChange={(e) =>
+                              readCertificateFile(e, (url) =>
+                                setBeltForm((prev) => ({
+                                  ...prev,
+                                  certificateUrl: url,
+                                }))
+                              )
+                            }
+                            className="hidden"
+                          />
+                        </label>
+                      </div>
+                    </div>
+
+                    <input
+                      type="text"
+                      placeholder="Remarks (optional, e.g., Passed with distinction)"
+                      value={beltForm.remarks}
+                      onChange={(e) =>
+                        setBeltForm((prev) => ({
+                          ...prev,
+                          remarks: e.target.value,
+                        }))
+                      }
+                      className="w-full h-10 px-3 rounded-lg border border-gray-300 bg-white text-xs focus:outline-none focus:border-legacy-black"
+                    />
+
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                      <label className="inline-flex items-center gap-2 text-xs text-legacy-black cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={beltForm.updateCurrentBelt}
+                          onChange={(e) =>
+                            setBeltForm((prev) => ({
+                              ...prev,
+                              updateCurrentBelt: e.target.checked,
+                            }))
+                          }
+                          className="rounded border-gray-300"
+                        />
+                        <span>Set as current belt</span>
+                      </label>
+
+                      <button
+                        type="submit"
+                        disabled={savingBelt}
+                        className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-legacy-black text-white text-xs font-semibold hover:bg-gray-800 disabled:opacity-60 cursor-pointer"
+                      >
+                        {savingBelt ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Plus className="w-3.5 h-3.5" />
+                        )}
+                        <span>Save Belt Grade</span>
+                      </button>
+                    </div>
+                  </form>
+
+                  {/* Belt History List */}
+                  {loadingBelt ? (
+                    <div className="py-8 flex items-center justify-center gap-2 text-xs text-legacy-muted">
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Loading belt history...</span>
+                    </div>
+                  ) : beltHistory.length === 0 ? (
+                    <div className="p-6 rounded-xl border border-dashed border-gray-300 text-center text-xs text-legacy-muted">
+                      No belt grading records saved yet. Add a belt grade above
+                      to store its certificate.
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {beltHistory.map((item) => (
+                        <div
+                          key={item.id}
+                          className="p-3.5 rounded-xl border border-gray-200 bg-white flex items-start justify-between gap-3"
+                        >
+                          <div className="space-y-1 min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-sm font-bold text-legacy-black">
+                                {item.beltLevel}
+                              </span>
+                              <span className="text-xs text-legacy-muted">
+                                {item.achievedDate}
+                              </span>
+                            </div>
+                            {item.certificateNumber && (
+                              <p className="text-xs font-mono text-legacy-muted">
+                                Cert #: {item.certificateNumber}
+                              </p>
+                            )}
+                            {item.remarks && (
+                              <p className="text-xs text-legacy-muted">
+                                {item.remarks}
+                              </p>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {item.certificateUrl && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setCertPreview({
+                                    title: `${item.beltLevel} Certificate`,
+                                    subtitle: `${selectedStudent.fullName} • ${item.achievedDate}`,
+                                    url: item.certificateUrl,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg bg-red-50 border border-red-200 text-legacy-red text-xs font-semibold hover:bg-legacy-red hover:text-white transition-colors cursor-pointer"
+                              >
+                                <FileText className="w-3.5 h-3.5" />
+                                <span>View Cert</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              aria-label="Delete belt record"
+                              onClick={() => handleDeleteBeltHistory(item.id)}
+                              className="inline-flex items-center justify-center h-8 w-8 rounded-lg border border-gray-200 text-gray-500 hover:text-legacy-red hover:border-red-200 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
 
+              {/* ATTENDANCE TAB */}
               {activeTab === 'attendance' && (
                 <div className="p-4 rounded-xl border border-gray-200 space-y-3">
                   <div className="flex items-center justify-between">
@@ -876,6 +1555,7 @@ export default function StudentsPage() {
                 </div>
               )}
 
+              {/* FEES TAB */}
               {activeTab === 'fees' && (
                 <div className="space-y-4">
                   <div className="p-4 rounded-xl border border-gray-200 flex items-center justify-between">
@@ -953,29 +1633,597 @@ export default function StudentsPage() {
                 </div>
               )}
 
+              {/* TOURNAMENTS TAB */}
               {activeTab === 'tournaments' && (
-                <div className="p-4 rounded-xl border border-gray-200 space-y-2">
-                  <div className="flex items-center gap-2 text-sm font-bold text-legacy-black">
-                    <Trophy className="w-4 h-4 text-legacy-black" />
-                    <span>Tournament Participation</span>
-                  </div>
-                  <p className="text-xs text-legacy-muted">
-                    Kata &amp; Kumite entries and parent permissions appear here.
-                  </p>
+                <div className="space-y-4">
+                  {/* Register Student into a Tournament */}
+                  <form
+                    onSubmit={handleRegisterTournament}
+                    className="p-4 rounded-xl border border-gray-200 bg-gray-50/70 space-y-3"
+                  >
+                    <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-legacy-black">
+                      <Trophy className="w-4 h-4 text-legacy-red" />
+                      <span>Add Tournament Participation</span>
+                    </div>
+
+                    {availableTournaments.length === 0 ? (
+                      <p className="text-xs text-legacy-muted">
+                        No tournaments created yet. Create a tournament on the
+                        Tournaments page first, then enroll students here.
+                      </p>
+                    ) : (
+                      <>
+                        <select
+                          aria-label="Select Tournament"
+                          value={regForm.tournamentId}
+                          onChange={(e) =>
+                            setRegForm((prev) => ({
+                              ...prev,
+                              tournamentId: e.target.value,
+                            }))
+                          }
+                          className="w-full h-10 px-3 rounded-lg border border-gray-300 bg-white text-xs font-semibold focus:outline-none focus:border-legacy-black"
+                        >
+                          {availableTournaments.map((t) => (
+                            <option key={t.id} value={t.id}>
+                              {t.name} ({t.startDate} • ₹{t.entryFee})
+                            </option>
+                          ))}
+                        </select>
+
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div className="flex items-center gap-4 text-xs font-semibold text-legacy-black">
+                            <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={regForm.kata}
+                                onChange={(e) =>
+                                  setRegForm((prev) => ({
+                                    ...prev,
+                                    kata: e.target.checked,
+                                  }))
+                                }
+                              />
+                              <span>Kata</span>
+                            </label>
+                            <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={regForm.kumite}
+                                onChange={(e) =>
+                                  setRegForm((prev) => ({
+                                    ...prev,
+                                    kumite: e.target.checked,
+                                  }))
+                                }
+                              />
+                              <span>Kumite</span>
+                            </label>
+                            <label className="inline-flex items-center gap-1.5 cursor-pointer text-green-700">
+                              <input
+                                type="checkbox"
+                                checked={regForm.feePaid}
+                                onChange={(e) =>
+                                  setRegForm((prev) => ({
+                                    ...prev,
+                                    feePaid: e.target.checked,
+                                  }))
+                                }
+                              />
+                              <span>Fee Paid</span>
+                            </label>
+                          </div>
+
+                          <button
+                            type="submit"
+                            disabled={savingTournamentReg}
+                            className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-legacy-black text-white text-xs font-semibold hover:bg-gray-800 disabled:opacity-60 cursor-pointer"
+                          >
+                            {savingTournamentReg ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Plus className="w-3.5 h-3.5" />
+                            )}
+                            <span>Enroll</span>
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </form>
+
+                  {/* Per-Tournament Participation List */}
+                  {loadingTournaments ? (
+                    <div className="py-8 flex items-center justify-center gap-2 text-xs text-legacy-muted">
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Loading tournament history...</span>
+                    </div>
+                  ) : tournamentRegs.length === 0 ? (
+                    <div className="p-6 rounded-xl border border-dashed border-gray-300 text-center text-xs text-legacy-muted">
+                      This student has not participated in any tournament yet.
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {tournamentRegs.map((reg) => (
+                        <div
+                          key={reg.id}
+                          className="p-4 rounded-xl border border-gray-200 bg-white space-y-3"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <p className="text-sm font-bold text-legacy-black">
+                                {reg.tournamentName}
+                              </p>
+                              <p className="text-xs text-legacy-muted">
+                                {reg.startDate} • {reg.venue} • Entry: ₹
+                                {reg.entryFee}
+                              </p>
+                            </div>
+                            <StatusBadge
+                              label={`Parent: ${reg.parentPermission}`}
+                              variant={getPermissionBadgeVariant(
+                                reg.parentPermission
+                              )}
+                            />
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            {reg.categories.map((cat) => (
+                              <StatusBadge
+                                key={cat}
+                                label={cat}
+                                variant="neutral"
+                              />
+                            ))}
+
+                            <button
+                              type="button"
+                              disabled={togglingFeeRegId === reg.id}
+                              onClick={() => handleToggleTournamentFee(reg)}
+                              className={`h-7 px-2.5 rounded-full text-xs font-bold border transition-colors cursor-pointer ${
+                                reg.feePaid
+                                  ? 'bg-green-50 text-green-700 border-green-200 hover:bg-green-100'
+                                  : 'bg-red-50 text-legacy-red border-red-200 hover:bg-red-100'
+                              }`}
+                            >
+                              {togglingFeeRegId === reg.id
+                                ? 'Updating...'
+                                : reg.feePaid
+                                  ? '✓ Fee Paid'
+                                  : '✕ Fee Unpaid (Mark Paid)'}
+                            </button>
+                          </div>
+
+                          {/* Per-Tournament Result & Merit/Participation Certificate */}
+                          <div className="pt-2 border-t border-gray-100 flex flex-wrap items-center justify-between gap-2">
+                            {reg.result ? (
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <StatusBadge
+                                  label={reg.result.medal}
+                                  variant={getMedalBadgeVariant(
+                                    reg.result.medal
+                                  )}
+                                />
+                                <span className="text-xs font-semibold text-legacy-black">
+                                  {reg.result.category}
+                                </span>
+                                {reg.result.remarks && (
+                                  <span className="text-xs text-legacy-muted">
+                                    — {reg.result.remarks}
+                                  </span>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-xs text-legacy-muted">
+                                No medal or certificate attached yet.
+                              </span>
+                            )}
+
+                            <div className="flex items-center gap-1.5">
+                              {reg.result?.certificateUrl && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setCertPreview({
+                                      title: `${reg.tournamentName} (${reg.result?.medal})`,
+                                      subtitle: `${selectedStudent.fullName} • ${reg.result?.category}`,
+                                      url: reg.result!.certificateUrl,
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg bg-red-50 border border-red-200 text-legacy-red text-xs font-semibold hover:bg-legacy-red hover:text-white transition-colors cursor-pointer"
+                                >
+                                  <FileText className="w-3.5 h-3.5" />
+                                  <span>View Cert</span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => openResultEditor(reg)}
+                                className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-gray-300 bg-white text-xs font-semibold text-legacy-black hover:bg-legacy-black hover:text-white transition-colors cursor-pointer"
+                              >
+                                <Medal className="w-3.5 h-3.5" />
+                                <span>
+                                  {reg.result
+                                    ? 'Edit Result'
+                                    : 'Add Result & Cert'}
+                                </span>
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
 
+              {/* ACHIEVEMENTS TAB */}
               {activeTab === 'achievements' && (
-                <div className="p-4 rounded-xl border border-gray-200 space-y-2">
-                  <div className="flex items-center gap-2 text-sm font-bold text-legacy-black">
-                    <Medal className="w-4 h-4 text-legacy-red" />
-                    <span>Medals &amp; Certificates</span>
-                  </div>
-                  <p className="text-xs text-legacy-muted">
-                    Uploaded tournament certificates and belt diplomas appear
-                    here.
-                  </p>
+                <div className="space-y-4">
+                  <form
+                    onSubmit={handleAddAchievement}
+                    className="p-4 rounded-xl border border-gray-200 bg-gray-50/70 space-y-3"
+                  >
+                    <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-legacy-black">
+                      <Medal className="w-4 h-4 text-legacy-red" />
+                      <span>Add Extra Achievement / Certificate</span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="col-span-2">
+                        <input
+                          type="text"
+                          required
+                          placeholder="Title (e.g., Best Fighter Award / Seminar Certificate) *"
+                          value={achievementForm.title}
+                          onChange={(e) =>
+                            setAchievementForm((prev) => ({
+                              ...prev,
+                              title: e.target.value,
+                            }))
+                          }
+                          className="w-full h-10 px-3 rounded-lg border border-gray-300 bg-white text-xs focus:outline-none focus:border-legacy-black"
+                        />
+                      </div>
+
+                      <input
+                        type="text"
+                        required
+                        placeholder="Event Name *"
+                        value={achievementForm.eventName}
+                        onChange={(e) =>
+                          setAchievementForm((prev) => ({
+                            ...prev,
+                            eventName: e.target.value,
+                          }))
+                        }
+                        className="w-full h-10 px-3 rounded-lg border border-gray-300 bg-white text-xs focus:outline-none focus:border-legacy-black"
+                      />
+
+                      <input
+                        type="date"
+                        required
+                        value={achievementForm.achievedDate}
+                        onChange={(e) =>
+                          setAchievementForm((prev) => ({
+                            ...prev,
+                            achievedDate: e.target.value,
+                          }))
+                        }
+                        className="w-full h-10 px-3 rounded-lg border border-gray-300 bg-white text-xs focus:outline-none focus:border-legacy-black"
+                      />
+
+                      <input
+                        type="text"
+                        placeholder="Issued By (e.g., APIOSSKA)"
+                        value={achievementForm.issuedBy}
+                        onChange={(e) =>
+                          setAchievementForm((prev) => ({
+                            ...prev,
+                            issuedBy: e.target.value,
+                          }))
+                        }
+                        className="w-full h-10 px-3 rounded-lg border border-gray-300 bg-white text-xs focus:outline-none focus:border-legacy-black"
+                      />
+
+                      <label className="flex items-center justify-center gap-1.5 h-10 px-2.5 rounded-lg border border-dashed border-gray-400 bg-white text-xs font-semibold text-legacy-black hover:bg-gray-50 cursor-pointer">
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>
+                          {achievementForm.certificateUrl
+                            ? 'File Attached ✓'
+                            : 'Upload Cert'}
+                        </span>
+                        <input
+                          type="file"
+                          accept="image/*,application/pdf"
+                          onChange={(e) =>
+                            readCertificateFile(e, (url) =>
+                              setAchievementForm((prev) => ({
+                                ...prev,
+                                certificateUrl: url,
+                              }))
+                            )
+                          }
+                          className="hidden"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="flex justify-end">
+                      <button
+                        type="submit"
+                        disabled={savingAchievement}
+                        className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-legacy-black text-white text-xs font-semibold hover:bg-gray-800 disabled:opacity-60 cursor-pointer"
+                      >
+                        {savingAchievement ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Plus className="w-3.5 h-3.5" />
+                        )}
+                        <span>Save Achievement</span>
+                      </button>
+                    </div>
+                  </form>
+
+                  {loadingAchievements ? (
+                    <div className="py-8 flex items-center justify-center gap-2 text-xs text-legacy-muted">
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Loading achievements...</span>
+                    </div>
+                  ) : achievements.length === 0 ? (
+                    <div className="p-6 rounded-xl border border-dashed border-gray-300 text-center text-xs text-legacy-muted">
+                      No extra achievements added yet.
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {achievements.map((item) => (
+                        <div
+                          key={item.id}
+                          className="p-3.5 rounded-xl border border-gray-200 bg-white flex items-start justify-between gap-3"
+                        >
+                          <div className="space-y-0.5 min-w-0">
+                            <p className="text-sm font-bold text-legacy-black">
+                              {item.title}
+                            </p>
+                            <p className="text-xs text-legacy-muted">
+                              {item.eventName} • {item.achievedDate}
+                              {item.issuedBy ? ` • ${item.issuedBy}` : ''}
+                            </p>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {item.certificateUrl && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setCertPreview({
+                                    title: item.title,
+                                    subtitle: `${item.eventName} • ${item.achievedDate}`,
+                                    url: item.certificateUrl,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg bg-red-50 border border-red-200 text-legacy-red text-xs font-semibold hover:bg-legacy-red hover:text-white transition-colors cursor-pointer"
+                              >
+                                <FileText className="w-3.5 h-3.5" />
+                                <span>View Cert</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              aria-label="Delete achievement"
+                              onClick={() => handleDeleteAchievement(item.id)}
+                              className="inline-flex items-center justify-center h-8 w-8 rounded-lg border border-gray-200 text-gray-500 hover:text-legacy-red hover:border-red-200 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Per-Tournament Result & Merit/Participation Certificate Modal */}
+      {editingResultReg && (
+        <div className="fixed inset-0 z-[65] bg-black/60 flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-gray-200 p-6">
+            <div className="flex items-center justify-between mb-4">
+              <div>
+                <h3 className="text-base font-bold text-legacy-black">
+                  Tournament Result &amp; Certificate
+                </h3>
+                <p className="text-xs text-legacy-muted">
+                  {editingResultReg.tournamentName}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close result editor"
+                onClick={() => setEditingResultReg(null)}
+                className="p-1 text-gray-400 hover:text-legacy-black cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveTournamentResult} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-legacy-black mb-1">
+                  Event Category *
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g., Kata, Kumite -45kg"
+                  value={resultForm.category}
+                  onChange={(e) =>
+                    setResultForm((prev) => ({
+                      ...prev,
+                      category: e.target.value,
+                    }))
+                  }
+                  className="w-full h-10 px-3 rounded-lg border border-gray-300 text-sm focus:outline-none focus:border-legacy-black"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-legacy-black mb-1">
+                  Outcome / Medal *
+                </label>
+                <select
+                  value={resultForm.medal}
+                  onChange={(e) =>
+                    setResultForm((prev) => ({
+                      ...prev,
+                      medal: e.target.value as MedalValue,
+                    }))
+                  }
+                  className="w-full h-10 px-3 rounded-lg border border-gray-300 bg-white text-sm font-semibold focus:outline-none focus:border-legacy-black"
+                >
+                  <option value="GOLD">Gold Medal</option>
+                  <option value="SILVER">Silver Medal</option>
+                  <option value="BRONZE">Bronze Medal</option>
+                  <option value="PARTICIPATION">Participation</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-legacy-black mb-1">
+                  Merit / Participation Certificate (Image or PDF)
+                </label>
+                <div className="flex items-center gap-2">
+                  <label className="flex-1 flex items-center justify-center gap-1.5 h-10 px-3 rounded-lg border border-dashed border-gray-400 bg-gray-50 text-xs font-semibold text-legacy-black hover:bg-gray-100 cursor-pointer">
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>
+                      {resultForm.certificateUrl
+                        ? 'Certificate Attached ✓ (Replace)'
+                        : 'Upload Certificate'}
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/*,application/pdf"
+                      onChange={(e) =>
+                        readCertificateFile(e, (url) =>
+                          setResultForm((prev) => ({
+                            ...prev,
+                            certificateUrl: url,
+                          }))
+                        )
+                      }
+                      className="hidden"
+                    />
+                  </label>
+                  {resultForm.certificateUrl && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setResultForm((prev) => ({
+                          ...prev,
+                          certificateUrl: '',
+                        }))
+                      }
+                      className="h-10 px-3 rounded-lg border border-red-200 text-xs font-semibold text-legacy-red hover:bg-red-50 cursor-pointer"
+                    >
+                      Remove
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-legacy-black mb-1">
+                  Remarks
+                </label>
+                <input
+                  type="text"
+                  placeholder="Optional notes"
+                  value={resultForm.remarks}
+                  onChange={(e) =>
+                    setResultForm((prev) => ({
+                      ...prev,
+                      remarks: e.target.value,
+                    }))
+                  }
+                  className="w-full h-10 px-3 rounded-lg border border-gray-300 text-sm focus:outline-none focus:border-legacy-black"
+                />
+              </div>
+
+              <div className="flex gap-2.5 pt-1">
+                <button
+                  type="button"
+                  disabled={savingResult}
+                  onClick={() => setEditingResultReg(null)}
+                  className="flex-1 h-10 rounded-lg border border-gray-300 text-xs font-semibold text-legacy-black hover:bg-gray-50 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingResult}
+                  className="flex-1 h-10 rounded-lg bg-legacy-red text-white text-xs font-semibold hover:bg-legacy-red-hover disabled:opacity-60 cursor-pointer"
+                >
+                  {savingResult ? 'Saving...' : 'Save Result'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Certificate Preview Modal */}
+      {certPreview && (
+        <div className="fixed inset-0 z-[70] bg-black/75 flex items-center justify-center p-4">
+          <div className="w-full max-w-3xl bg-white rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+            <div className="px-5 py-3.5 bg-legacy-black text-white flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="text-sm font-bold truncate">
+                  {certPreview.title}
+                </h3>
+                {certPreview.subtitle && (
+                  <p className="text-xs text-gray-300 truncate">
+                    {certPreview.subtitle}
+                  </p>
+                )}
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href={certPreview.url}
+                  download={`${certPreview.title.replace(/\s+/g, '-').toLowerCase()}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 h-8 px-3 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold text-white"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>Open / Save</span>
+                </a>
+                <button
+                  type="button"
+                  aria-label="Close certificate preview"
+                  onClick={() => setCertPreview(null)}
+                  className="p-1.5 rounded-lg text-gray-300 hover:text-white hover:bg-white/10 cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="p-4 bg-gray-100 flex-1 overflow-auto flex items-center justify-center">
+              {isPdfDataUrl(certPreview.url) ? (
+                <iframe
+                  title={certPreview.title}
+                  src={certPreview.url}
+                  className="w-full h-[70vh] rounded-lg border border-gray-300 bg-white"
+                />
+              ) : (
+                <img
+                  src={certPreview.url}
+                  alt={certPreview.title}
+                  className="max-w-full max-h-[72vh] object-contain rounded-lg shadow"
+                />
               )}
             </div>
           </div>

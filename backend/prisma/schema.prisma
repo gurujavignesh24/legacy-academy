@@ -382,6 +382,7 @@ model BeltHistory {
   achievedDate      DateTime  @db.Date
   beltExamId        String?
   certificateNumber String?
+  certificateUrl    String?
   remarks           String?
   createdAt         DateTime  @default(now())
 
@@ -440,6 +441,7 @@ model TournamentResult {
   tournamentId   String
   category       String
   medal          MedalType
+  certificateUrl String?
   remarks        String?
   createdAt      DateTime  @default(now())
 

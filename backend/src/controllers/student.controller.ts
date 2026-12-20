@@ -1,7 +1,14 @@
 import { Response } from 'express';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
-import type { BeltLevel, FeeStatus, Gender, StudentStatus } from '@prisma/client';
+import type {
+  BeltLevel,
+  FeeStatus,
+  Gender,
+  MedalType,
+  PermissionStatus,
+  StudentStatus,
+} from '@prisma/client';
 import { prisma } from '../config/prisma';
 import type { AuthRequest } from '../middleware/auth.middleware';
 
@@ -94,6 +101,49 @@ const monthlyFeeUpdateSchema = z.object({
     .number()
     .int()
     .nonnegative('Monthly fee must be 0 or greater'),
+});
+
+const beltHistoryCreateSchema = z.object({
+  beltLevel: z.string().min(1, 'Belt level is required'),
+  achievedDate: z.string().min(1, 'Achieved date is required'),
+  certificateNumber: z.string().trim().optional().default(''),
+  certificateUrl: z.string().nullable().optional(),
+  remarks: z.string().trim().optional().default(''),
+  updateCurrentBelt: z.boolean().optional().default(true),
+});
+
+const tournamentRegisterSchema = z.object({
+  tournamentId: z.string().min(1, 'Please select a tournament'),
+  categories: z
+    .array(z.string().trim().min(1))
+    .min(1, 'Select at least one category (e.g., Kata or Kumite)'),
+  feePaid: z.boolean().optional().default(false),
+  parentPermission: z
+    .enum(['PENDING', 'APPROVED', 'DECLINED'])
+    .optional()
+    .default('PENDING'),
+});
+
+const tournamentRegistrationUpdateSchema = z.object({
+  feePaid: z.boolean().optional(),
+  parentPermission: z.enum(['PENDING', 'APPROVED', 'DECLINED']).optional(),
+  categories: z.array(z.string().trim().min(1)).min(1).optional(),
+});
+
+const tournamentResultUpsertSchema = z.object({
+  category: z.string().trim().min(1, 'Category is required'),
+  medal: z.enum(['GOLD', 'SILVER', 'BRONZE', 'PARTICIPATION']),
+  certificateUrl: z.string().nullable().optional(),
+  remarks: z.string().trim().optional().default(''),
+});
+
+const achievementCreateSchema = z.object({
+  title: z.string().trim().min(2, 'Achievement title is required'),
+  eventName: z.string().trim().min(2, 'Event name is required'),
+  achievedDate: z.string().min(1, 'Achieved date is required'),
+  category: z.string().trim().optional().default(''),
+  issuedBy: z.string().trim().optional().default(''),
+  certificateUrl: z.string().nullable().optional(),
 });
 
 async function generateNextStudentCode(): Promise<string> {
@@ -722,6 +772,578 @@ export async function deleteStudent(
     res.status(500).json({
       success: false,
       message: 'Failed to delete student.',
+    });
+  }
+}
+
+// ==========================================
+// BELT HISTORY & CERTIFICATES
+// ==========================================
+
+export async function getStudentBeltHistory(
+  req: AuthRequest,
+  res: Response
+): Promise<void> {
+  const studentId = String(req.params.id);
+
+  try {
+    const records = await prisma.beltHistory.findMany({
+      where: { studentId },
+      orderBy: [{ achievedDate: 'desc' }, { createdAt: 'desc' }],
+    });
+
+    res.status(200).json({
+      success: true,
+      history: records.map((r) => ({
+        id: r.id,
+        beltLevel: BELT_TO_LABEL[r.beltLevel],
+        achievedDate: formatDateOnly(r.achievedDate),
+        certificateNumber: r.certificateNumber ?? '',
+        certificateUrl: r.certificateUrl ?? '',
+        remarks: r.remarks ?? '',
+      })),
+    });
+  } catch (error) {
+    console.error('getStudentBeltHistory error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to load belt history.',
+    });
+  }
+}
+
+export async function addStudentBeltHistory(
+  req: AuthRequest,
+  res: Response
+): Promise<void> {
+  const studentId = String(req.params.id);
+  const parsed = beltHistoryCreateSchema.safeParse(req.body);
+
+  if (!parsed.success) {
+    res.status(400).json({
+      success: false,
+      message: parsed.error.issues[0]?.message || 'Invalid belt history details.',
+    });
+    return;
+  }
+
+  const data = parsed.data;
+  const normalizedBelt = LABEL_TO_BELT[data.beltLevel];
+  if (!normalizedBelt) {
+    res.status(400).json({
+      success: false,
+      message: 'Invalid belt level selected.',
+    });
+    return;
+  }
+
+  try {
+    const created = await prisma.$transaction(async (tx) => {
+      const entry = await tx.beltHistory.create({
+        data: {
+          studentId,
+          beltLevel: normalizedBelt,
+          achievedDate: new Date(data.achievedDate),
+          certificateNumber: data.certificateNumber || null,
+          certificateUrl: data.certificateUrl || null,
+          remarks: data.remarks || null,
+        },
+      });
+
+      if (data.updateCurrentBelt) {
+        await tx.student.update({
+          where: { id: studentId },
+          data: { currentBelt: normalizedBelt },
+        });
+      }
+
+      return entry;
+    });
+
+    res.status(201).json({
+      success: true,
+      entry: {
+        id: created.id,
+        beltLevel: BELT_TO_LABEL[created.beltLevel],
+        achievedDate: formatDateOnly(created.achievedDate),
+        certificateNumber: created.certificateNumber ?? '',
+        certificateUrl: created.certificateUrl ?? '',
+        remarks: created.remarks ?? '',
+      },
+      updatedBeltLevel: data.updateCurrentBelt
+        ? BELT_TO_LABEL[normalizedBelt]
+        : undefined,
+    });
+  } catch (error) {
+    console.error('addStudentBeltHistory error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to save belt grade record.',
+    });
+  }
+}
+
+export async function deleteStudentBeltHistory(
+  req: AuthRequest,
+  res: Response
+): Promise<void> {
+  const studentId = String(req.params.id);
+  const historyId = String(req.params.historyId);
+
+  try {
+    const existing = await prisma.beltHistory.findFirst({
+      where: { id: historyId, studentId },
+      select: { id: true },
+    });
+
+    if (!existing) {
+      res.status(404).json({
+        success: false,
+        message: 'Belt history record not found.',
+      });
+      return;
+    }
+
+    await prisma.beltHistory.delete({ where: { id: historyId } });
+
+    res.status(200).json({
+      success: true,
+      message: 'Belt history record deleted.',
+    });
+  } catch (error) {
+    console.error('deleteStudentBeltHistory error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to delete belt history record.',
+    });
+  }
+}
+
+// ==========================================
+// TOURNAMENTS (PER-EVENT FEE, MEDAL & CERTIFICATE)
+// ==========================================
+
+export async function getStudentTournaments(
+  req: AuthRequest,
+  res: Response
+): Promise<void> {
+  const studentId = String(req.params.id);
+
+  try {
+    const [registrations, tournaments] = await Promise.all([
+      prisma.tournamentRegistration.findMany({
+        where: { studentId },
+        orderBy: { tournament: { startDate: 'desc' } },
+        include: {
+          tournament: true,
+          result: true,
+        },
+      }),
+      prisma.tournament.findMany({
+        orderBy: { startDate: 'desc' },
+      }),
+    ]);
+
+    res.status(200).json({
+      success: true,
+      registrations: registrations.map((reg) => ({
+        id: reg.id,
+        tournamentId: reg.tournamentId,
+        tournamentName: reg.tournament.name,
+        startDate: formatDateOnly(reg.tournament.startDate),
+        venue: reg.tournament.venue,
+        level: reg.tournament.level,
+        entryFee: reg.tournament.entryFee,
+        status: reg.tournament.status,
+        categories: reg.categories,
+        parentPermission: reg.parentPermission,
+        feePaid: reg.feePaid,
+        result: reg.result
+          ? {
+              id: reg.result.id,
+              category: reg.result.category,
+              medal: reg.result.medal,
+              certificateUrl: reg.result.certificateUrl ?? '',
+              remarks: reg.result.remarks ?? '',
+            }
+          : null,
+      })),
+      availableTournaments: tournaments.map((t) => ({
+        id: t.id,
+        name: t.name,
+        startDate: formatDateOnly(t.startDate),
+        venue: t.venue,
+        level: t.level,
+        entryFee: t.entryFee,
+        status: t.status,
+      })),
+    });
+  } catch (error) {
+    console.error('getStudentTournaments error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to load student tournament records.',
+    });
+  }
+}
+
+export async function registerStudentTournament(
+  req: AuthRequest,
+  res: Response
+): Promise<void> {
+  const studentId = String(req.params.id);
+  const parsed = tournamentRegisterSchema.safeParse(req.body);
+
+  if (!parsed.success) {
+    res.status(400).json({
+      success: false,
+      message:
+        parsed.error.issues[0]?.message || 'Invalid tournament registration.',
+    });
+    return;
+  }
+
+  const data = parsed.data;
+
+  try {
+    const reg = await prisma.tournamentRegistration.upsert({
+      where: {
+        tournamentId_studentId: {
+          tournamentId: data.tournamentId,
+          studentId,
+        },
+      },
+      update: {
+        categories: data.categories,
+        feePaid: data.feePaid,
+        parentPermission: data.parentPermission as PermissionStatus,
+      },
+      create: {
+        tournamentId: data.tournamentId,
+        studentId,
+        categories: data.categories,
+        feePaid: data.feePaid,
+        parentPermission: data.parentPermission as PermissionStatus,
+      },
+      include: {
+        tournament: true,
+        result: true,
+      },
+    });
+
+    res.status(201).json({
+      success: true,
+      registration: {
+        id: reg.id,
+        tournamentId: reg.tournamentId,
+        tournamentName: reg.tournament.name,
+        startDate: formatDateOnly(reg.tournament.startDate),
+        venue: reg.tournament.venue,
+        level: reg.tournament.level,
+        entryFee: reg.tournament.entryFee,
+        status: reg.tournament.status,
+        categories: reg.categories,
+        parentPermission: reg.parentPermission,
+        feePaid: reg.feePaid,
+        result: reg.result
+          ? {
+              id: reg.result.id,
+              category: reg.result.category,
+              medal: reg.result.medal,
+              certificateUrl: reg.result.certificateUrl ?? '',
+              remarks: reg.result.remarks ?? '',
+            }
+          : null,
+      },
+    });
+  } catch (error) {
+    console.error('registerStudentTournament error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to register student for tournament.',
+    });
+  }
+}
+
+export async function updateStudentTournamentRegistration(
+  req: AuthRequest,
+  res: Response
+): Promise<void> {
+  const studentId = String(req.params.id);
+  const registrationId = String(req.params.registrationId);
+  const parsed = tournamentRegistrationUpdateSchema.safeParse(req.body);
+
+  if (!parsed.success) {
+    res.status(400).json({
+      success: false,
+      message: 'Invalid tournament registration update.',
+    });
+    return;
+  }
+
+  try {
+    const existing = await prisma.tournamentRegistration.findFirst({
+      where: { id: registrationId, studentId },
+      select: { id: true },
+    });
+
+    if (!existing) {
+      res.status(404).json({
+        success: false,
+        message: 'Tournament registration not found.',
+      });
+      return;
+    }
+
+    const updated = await prisma.tournamentRegistration.update({
+      where: { id: registrationId },
+      data: {
+        ...(parsed.data.feePaid !== undefined
+          ? { feePaid: parsed.data.feePaid }
+          : {}),
+        ...(parsed.data.parentPermission !== undefined
+          ? {
+              parentPermission: parsed.data.parentPermission as PermissionStatus,
+              permissionAt: new Date(),
+            }
+          : {}),
+        ...(parsed.data.categories !== undefined
+          ? { categories: parsed.data.categories }
+          : {}),
+      },
+      include: {
+        tournament: true,
+        result: true,
+      },
+    });
+
+    res.status(200).json({
+      success: true,
+      registration: {
+        id: updated.id,
+        tournamentId: updated.tournamentId,
+        tournamentName: updated.tournament.name,
+        startDate: formatDateOnly(updated.tournament.startDate),
+        venue: updated.tournament.venue,
+        level: updated.tournament.level,
+        entryFee: updated.tournament.entryFee,
+        status: updated.tournament.status,
+        categories: updated.categories,
+        parentPermission: updated.parentPermission,
+        feePaid: updated.feePaid,
+        result: updated.result
+          ? {
+              id: updated.result.id,
+              category: updated.result.category,
+              medal: updated.result.medal,
+              certificateUrl: updated.result.certificateUrl ?? '',
+              remarks: updated.result.remarks ?? '',
+            }
+          : null,
+      },
+    });
+  } catch (error) {
+    console.error('updateStudentTournamentRegistration error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to update tournament registration.',
+    });
+  }
+}
+
+export async function upsertStudentTournamentResult(
+  req: AuthRequest,
+  res: Response
+): Promise<void> {
+  const studentId = String(req.params.id);
+  const registrationId = String(req.params.registrationId);
+  const parsed = tournamentResultUpsertSchema.safeParse(req.body);
+
+  if (!parsed.success) {
+    res.status(400).json({
+      success: false,
+      message:
+        parsed.error.issues[0]?.message || 'Invalid tournament result details.',
+    });
+    return;
+  }
+
+  const data = parsed.data;
+
+  try {
+    const registration = await prisma.tournamentRegistration.findFirst({
+      where: { id: registrationId, studentId },
+      select: { id: true, tournamentId: true },
+    });
+
+    if (!registration) {
+      res.status(404).json({
+        success: false,
+        message: 'Tournament registration not found.',
+      });
+      return;
+    }
+
+    const result = await prisma.tournamentResult.upsert({
+      where: { registrationId: registration.id },
+      update: {
+        category: data.category,
+        medal: data.medal as MedalType,
+        remarks: data.remarks || null,
+        ...(data.certificateUrl !== undefined
+          ? { certificateUrl: data.certificateUrl }
+          : {}),
+      },
+      create: {
+        registrationId: registration.id,
+        studentId,
+        tournamentId: registration.tournamentId,
+        category: data.category,
+        medal: data.medal as MedalType,
+        certificateUrl: data.certificateUrl || null,
+        remarks: data.remarks || null,
+      },
+    });
+
+    res.status(200).json({
+      success: true,
+      result: {
+        id: result.id,
+        category: result.category,
+        medal: result.medal,
+        certificateUrl: result.certificateUrl ?? '',
+        remarks: result.remarks ?? '',
+      },
+    });
+  } catch (error) {
+    console.error('upsertStudentTournamentResult error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to save tournament result and certificate.',
+    });
+  }
+}
+
+// ==========================================
+// EXTRA ACHIEVEMENTS & CERTIFICATES
+// ==========================================
+
+export async function getStudentAchievements(
+  req: AuthRequest,
+  res: Response
+): Promise<void> {
+  const studentId = String(req.params.id);
+
+  try {
+    const items = await prisma.achievement.findMany({
+      where: { studentId },
+      orderBy: [{ achievedDate: 'desc' }, { createdAt: 'desc' }],
+    });
+
+    res.status(200).json({
+      success: true,
+      achievements: items.map((a) => ({
+        id: a.id,
+        title: a.title,
+        eventName: a.eventName,
+        achievedDate: formatDateOnly(a.achievedDate),
+        category: a.category ?? '',
+        issuedBy: a.issuedBy ?? '',
+        certificateUrl: a.certificateUrl ?? '',
+      })),
+    });
+  } catch (error) {
+    console.error('getStudentAchievements error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to load achievements.',
+    });
+  }
+}
+
+export async function addStudentAchievement(
+  req: AuthRequest,
+  res: Response
+): Promise<void> {
+  const studentId = String(req.params.id);
+  const parsed = achievementCreateSchema.safeParse(req.body);
+
+  if (!parsed.success) {
+    res.status(400).json({
+      success: false,
+      message: parsed.error.issues[0]?.message || 'Invalid achievement details.',
+    });
+    return;
+  }
+
+  const data = parsed.data;
+
+  try {
+    const created = await prisma.achievement.create({
+      data: {
+        studentId,
+        title: data.title,
+        eventName: data.eventName,
+        achievedDate: new Date(data.achievedDate),
+        category: data.category || null,
+        issuedBy: data.issuedBy || null,
+        certificateUrl: data.certificateUrl || null,
+      },
+    });
+
+    res.status(201).json({
+      success: true,
+      achievement: {
+        id: created.id,
+        title: created.title,
+        eventName: created.eventName,
+        achievedDate: formatDateOnly(created.achievedDate),
+        category: created.category ?? '',
+        issuedBy: created.issuedBy ?? '',
+        certificateUrl: created.certificateUrl ?? '',
+      },
+    });
+  } catch (error) {
+    console.error('addStudentAchievement error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to save achievement.',
+    });
+  }
+}
+
+export async function deleteStudentAchievement(
+  req: AuthRequest,
+  res: Response
+): Promise<void> {
+  const studentId = String(req.params.id);
+  const achievementId = String(req.params.achievementId);
+
+  try {
+    const existing = await prisma.achievement.findFirst({
+      where: { id: achievementId, studentId },
+      select: { id: true },
+    });
+
+    if (!existing) {
+      res.status(404).json({
+        success: false,
+        message: 'Achievement not found.',
+      });
+      return;
+    }
+
+    await prisma.achievement.delete({ where: { id: achievementId } });
+
+    res.status(200).json({
+      success: true,
+      message: 'Achievement deleted.',
+    });
+  } catch (error) {
+    console.error('deleteStudentAchievement error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to delete achievement.',
     });
   }
 }
