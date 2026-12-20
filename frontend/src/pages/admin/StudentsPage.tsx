@@ -585,4 +585,312 @@ export default function StudentsPage() {
                   onClick={() => setStudentToDelete(selectedStudent)}
                   className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-red-200 bg-red-50 text-xs font-semibold text-legacy-red hover:bg-legacy-red hover:text-white transition-colors cursor-pointer"
                 >
-                  <Trash2 className="w-
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Delete</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="px-5 pt-3 border-b border-gray-200 flex gap-1 overflow-x-auto">
+              {(
+                [
+                  { id: 'personal', label: 'Personal' },
+                  { id: 'belt', label: 'Belt History' },
+                  { id: 'attendance', label: 'Attendance' },
+                  { id: 'fees', label: 'Fees' },
+                  { id: 'tournaments', label: 'Tournaments' },
+                  { id: 'achievements', label: 'Achievements' },
+                ] as Array<{ id: ProfileTab; label: string }>
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`px-3 py-2 text-xs font-semibold border-b-2 whitespace-nowrap cursor-pointer transition-colors ${
+                    activeTab === tab.id
+                      ? 'border-legacy-red text-legacy-red'
+                      : 'border-transparent text-legacy-muted hover:text-legacy-black'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="p-5 space-y-4 flex-1">
+              {activeTab === 'personal' && (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-2 gap-3 text-sm">
+                    <div className="p-3 rounded-lg bg-gray-50 border border-gray-200">
+                      <p className="text-xs text-legacy-muted">Date of Birth</p>
+                      <p className="font-semibold text-legacy-black mt-0.5">
+                        {selectedStudent.dateOfBirth}
+                      </p>
+                    </div>
+                    <div className="p-3 rounded-lg bg-gray-50 border border-gray-200">
+                      <p className="text-xs text-legacy-muted">Gender</p>
+                      <p className="font-semibold text-legacy-black mt-0.5">
+                        {selectedStudent.gender}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="p-4 rounded-xl border border-gray-200 space-y-2">
+                    <p className="text-xs font-bold uppercase tracking-wide text-legacy-muted">
+                      Linked Parent Account
+                    </p>
+                    <p className="text-sm font-bold text-legacy-black">
+                      {selectedStudent.parentName}
+                    </p>
+                    <div className="flex flex-wrap gap-4 text-xs text-legacy-muted">
+                      <span className="inline-flex items-center gap-1.5">
+                        <Phone className="w-3.5 h-3.5 text-legacy-black" />
+                        {selectedStudent.parentPhone}
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <Mail className="w-3.5 h-3.5 text-legacy-black" />
+                        {selectedStudent.parentEmail}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="p-4 rounded-xl border border-gray-200 space-y-2 text-sm">
+                    <p>
+                      <span className="text-xs text-legacy-muted block">
+                        Assigned Batch
+                      </span>
+                      <strong className="text-legacy-black">
+                        {selectedStudent.batchName}
+                      </strong>
+                    </p>
+                    <p>
+                      <span className="text-xs text-legacy-muted block">
+                        Monthly Fee
+                      </span>
+                      <strong className="text-legacy-black tabular-nums">
+                        ₹
+                        {(selectedStudent.monthlyFee ?? 500).toLocaleString(
+                          'en-IN'
+                        )}{' '}
+                        / month
+                      </strong>
+                    </p>
+                    <p>
+                      <span className="text-xs text-legacy-muted block">
+                        Emergency Contact
+                      </span>
+                      <strong className="text-legacy-black tabular-nums">
+                        {selectedStudent.emergencyContact}
+                      </strong>
+                    </p>
+                    <p>
+                      <span className="text-xs text-legacy-muted block">
+                        Address
+                      </span>
+                      <span className="text-legacy-black">
+                        {selectedStudent.address}
+                      </span>
+                    </p>
+                    <p>
+                      <span className="text-xs text-legacy-muted block">
+                        Medical Notes
+                      </span>
+                      <span className="text-legacy-black">
+                        {selectedStudent.medicalNotes || 'None'}
+                      </span>
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {activeTab === 'belt' && (
+                <div className="p-4 rounded-xl border border-gray-200 space-y-3">
+                  <div className="flex items-center gap-2 text-sm font-bold text-legacy-black">
+                    <Award className="w-4 h-4 text-legacy-red" />
+                    <span>Current Rank: {selectedStudent.beltLevel}</span>
+                  </div>
+                  <p className="text-xs text-legacy-muted">
+                    Historical belt exam results and promotions recorded for
+                    this student appear here.
+                  </p>
+                </div>
+              )}
+
+              {activeTab === 'attendance' && (
+                <div className="p-4 rounded-xl border border-gray-200 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="inline-flex items-center gap-2 text-sm font-bold text-legacy-black">
+                      <ClipboardCheck className="w-4 h-4 text-green-600" />
+                      Monthly Attendance Rate
+                    </span>
+                    <span className="text-lg font-extrabold tabular-nums text-legacy-black">
+                      {selectedStudent.monthlyAttendancePct}%
+                    </span>
+                  </div>
+                  <div className="w-full h-2.5 rounded-full bg-gray-100 overflow-hidden">
+                    <div
+                      style={{
+                        width: `${selectedStudent.monthlyAttendancePct}%`,
+                      }}
+                      className="h-full bg-legacy-black rounded-full"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {activeTab === 'fees' && (
+                <div className="space-y-4">
+                  <div className="p-4 rounded-xl border border-gray-200 flex items-center justify-between">
+                    <div className="flex items-center gap-2.5">
+                      <CreditCard className="w-4 h-4 text-legacy-black" />
+                      <span className="text-sm font-bold text-legacy-black">
+                        Overall Fee Status
+                      </span>
+                    </div>
+                    <StatusBadge
+                      label={selectedStudent.feeStatus}
+                      variant={getFeeBadgeVariant(selectedStudent.feeStatus)}
+                    />
+                  </div>
+
+                  <form
+                    onSubmit={handleUpdateMonthlyFee}
+                    className="p-4 rounded-xl border border-gray-200 space-y-3"
+                  >
+                    <div>
+                      <p className="text-sm font-bold text-legacy-black">
+                        Recurring Monthly Fee (₹)
+                      </p>
+                      <p className="text-xs text-legacy-muted mt-0.5">
+                        This amount is automatically added to Pending on the 1st
+                        of every month while the student is ACTIVE.
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        min={0}
+                        required
+                        value={editingFeeValue}
+                        onChange={(e) => {
+                          setEditingFeeValue(e.target.value);
+                          setFeeSaveMessage('');
+                        }}
+                        className="flex-1 h-10 px-3 rounded-lg border border-gray-300 text-sm font-semibold tabular-nums focus:outline-none focus:border-legacy-black"
+                      />
+                      <button
+                        type="submit"
+                        disabled={savingFee}
+                        className="h-10 px-4 rounded-lg bg-legacy-black text-white text-xs font-semibold hover:bg-gray-800 disabled:opacity-60 inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        {savingFee ? (
+                          <>
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            <span>Saving...</span>
+                          </>
+                        ) : (
+                          <>
+                            <Check className="w-3.5 h-3.5" />
+                            <span>Update Fee</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+
+                    {feeSaveMessage && (
+                      <p className="text-xs font-semibold text-green-700">
+                        {feeSaveMessage}
+                      </p>
+                    )}
+                  </form>
+                </div>
+              )}
+
+              {activeTab === 'tournaments' && (
+                <div className="p-4 rounded-xl border border-gray-200 space-y-2">
+                  <div className="flex items-center gap-2 text-sm font-bold text-legacy-black">
+                    <Trophy className="w-4 h-4 text-legacy-black" />
+                    <span>Tournament Participation</span>
+                  </div>
+                  <p className="text-xs text-legacy-muted">
+                    Kata &amp; Kumite entries and parent permissions appear here.
+                  </p>
+                </div>
+              )}
+
+              {activeTab === 'achievements' && (
+                <div className="p-4 rounded-xl border border-gray-200 space-y-2">
+                  <div className="flex items-center gap-2 text-sm font-bold text-legacy-black">
+                    <Medal className="w-4 h-4 text-legacy-red" />
+                    <span>Medals &amp; Certificates</span>
+                  </div>
+                  <p className="text-xs text-legacy-muted">
+                    Uploaded tournament certificates and belt diplomas appear
+                    here.
+                  </p>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Confirmation Modal */}
+      {studentToDelete && (
+        <div className="fixed inset-0 z-[60] bg-black/60 flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-gray-200 p-6 space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-full bg-red-100 text-legacy-red flex items-center justify-center shrink-0">
+                <Trash2 className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-legacy-black">
+                  Delete Student Permanently?
+                </h3>
+                <p className="text-sm text-legacy-muted mt-1">
+                  Are you sure you want to delete{' '}
+                  <strong className="text-legacy-black">
+                    {studentToDelete.fullName}
+                  </strong>{' '}
+                  ({studentToDelete.studentCode})? This permanently removes
+                  their attendance, fee records, belt history, and tournament
+                  entries.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={deletingId === studentToDelete.id}
+                onClick={() => setStudentToDelete(null)}
+                className="h-10 px-4 rounded-lg border border-gray-300 bg-white text-xs font-semibold text-legacy-black hover:bg-gray-50 disabled:opacity-60 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deletingId === studentToDelete.id}
+                onClick={handleDeleteStudent}
+                className="inline-flex items-center gap-1.5 h-10 px-4 rounded-lg bg-legacy-red text-white text-xs font-semibold hover:bg-legacy-red-hover disabled:opacity-60 cursor-pointer"
+              >
+                {deletingId === studentToDelete.id ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Deleting...</span>
+                  </>
+                ) : (
+                  <>
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Yes, Delete</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

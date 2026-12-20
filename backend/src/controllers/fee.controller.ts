@@ -52,8 +52,10 @@ function formatDateOnly(date: Date): string {
 
 function getCurrentBillingInfo() {
   const now = new Date();
-  const year = now.getFullYear();
-  const monthIndex = now.getMonth();
+  // Use IST (UTC+5:30) so monthly fees roll over on the 1st in India
+  const istDate = new Date(now.getTime() + 5.5 * 60 * 60 * 1000);
+  const year = istDate.getUTCFullYear();
+  const monthIndex = istDate.getUTCMonth();
   const monthNumber = String(monthIndex + 1).padStart(2, '0');
   const billingMonth = `${year}-${monthNumber}`;
   const billingLabel = `${MONTH_NAMES[monthIndex]} ${year}`;

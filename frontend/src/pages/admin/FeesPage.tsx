@@ -554,7 +554,7 @@ export default function FeesPage() {
                     const selectedId = e.target.value;
                     setNewStudentId(selectedId);
                     const found = students.find((s) => s.id === selectedId);
-                    if (found?.monthlyFee) {
+                    if (found && found.monthlyFee !== undefined) {
                       setNewAmount(String(found.monthlyFee));
                     }
                   }}

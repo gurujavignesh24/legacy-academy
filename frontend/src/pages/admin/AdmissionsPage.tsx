@@ -24,6 +24,7 @@ interface AdmittedResult {
   fullName: string;
   beltLevel: string;
   batchName: string;
+  monthlyFee?: number;
   parentName: string;
   parentPhone: string;
   parentAccountCreated: boolean;
@@ -161,6 +162,12 @@ export default function AdmissionsPage() {
       return;
     }
 
+    const parsedFee = Number(monthlyFee);
+    if (Number.isNaN(parsedFee) || parsedFee < 0) {
+      setError('Monthly fee must be 0 or greater.');
+      return;
+    }
+
     setSubmitting(true);
     try {
       const response = await api.post<{
@@ -172,6 +179,7 @@ export default function AdmissionsPage() {
           fullName: string;
           beltLevel: string;
           batchName: string;
+          monthlyFee?: number;
           parentName: string;
           parentPhone: string;
         };
@@ -182,7 +190,7 @@ export default function AdmissionsPage() {
         beltLevel,
         batchId,
         admissionDate,
-        monthlyFee: Number(monthlyFee) || 0,
+        monthlyFee: Math.round(parsedFee),
         parentName: parentName.trim(),
         parentPhone: parentPhone.trim(),
         parentEmail: parentEmail.trim(),
@@ -237,6 +245,13 @@ export default function AdmissionsPage() {
             <strong>{admittedStudent.batchName}</strong>
           </p>
           <p>
+            <span className="text-legacy-muted">Monthly Fee:</span>{' '}
+            <strong>
+              ₹{(admittedStudent.monthlyFee ?? 500).toLocaleString('en-IN')}{' '}
+              / month
+            </strong>
+          </p>
+          <p>
             <span className="text-legacy-muted">Linked Parent:</span>{' '}
             <strong>
               {admittedStudent.parentName} ({admittedStudent.parentPhone})
@@ -246,8 +261,9 @@ export default function AdmissionsPage() {
             <div className="mt-2 pt-2 border-t border-gray-200 text-xs text-green-800">
               <p className="font-bold">New Parent Portal Account Created</p>
               <p>
-                Login ID: <span className="font-mono">{admittedStudent.parentPhone}</span>{' '}
-                • Initial Password:{' '}
+                Login ID:{' '}
+                <span className="font-mono">{admittedStudent.parentPhone}</span>{' '}
+                - Initial Password:{' '}
                 <span className="font-mono font-bold">
                   {admittedStudent.defaultParentPassword}
                 </span>
@@ -439,15 +455,20 @@ export default function AdmissionsPage() {
 
               <div>
                 <label className="block text-xs font-semibold text-legacy-black mb-1.5">
-                  First Month Fee (₹)
+                  Monthly Fee (₹) *
                 </label>
                 <input
                   type="number"
                   min={0}
+                  required
                   value={monthlyFee}
                   onChange={(e) => setMonthlyFee(e.target.value)}
                   className="w-full h-11 px-3.5 rounded-lg border border-gray-300 text-sm focus:outline-none focus:border-legacy-black"
                 />
+                <p className="text-[11px] text-legacy-muted mt-1">
+                  Auto-added to Pending on the 1st of every month (editable
+                  later in Student Profile)
+                </p>
               </div>
             </div>
           </section>
