@@ -9,12 +9,14 @@ import {
   Loader2,
   MessageCircle,
   Plus,
+  Printer,
   Search,
   Trash2,
   X,
 } from 'lucide-react';
 import StatusBadge from '../../components/StatusBadge';
 import api from '../../services/api';
+import { openPrintableFeeReceipt } from '../../utils/feeReceipt';
 
 type FeeStatus = 'PAID' | 'PENDING' | 'OVERDUE';
 type PaymentMethod = 'PhonePe / UPI' | 'Cash' | 'Bank Transfer';
@@ -537,10 +539,21 @@ export default function FeesPage() {
                   </span>
 
                   {fee.status === 'PAID' ? (
-                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-green-700 px-3 py-2 rounded-lg bg-green-50 border border-green-200">
-                      <CheckCircle2 className="w-4 h-4" />
-                      Confirmed
-                    </span>
+                    <>
+                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-green-700 px-3 py-2 rounded-lg bg-green-50 border border-green-200">
+                        <CheckCircle2 className="w-4 h-4" />
+                        Confirmed
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => openPrintableFeeReceipt(fee)}
+                        title="Print or Save PDF Fee Receipt"
+                        className="h-10 px-3 rounded-lg border border-gray-300 bg-white text-legacy-black text-xs font-semibold hover:bg-legacy-black hover:text-white transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Printer className="w-4 h-4" />
+                        <span>Receipt</span>
+                      </button>
+                    </>
                   ) : (
                     <>
                       {whatsappUrl && (
