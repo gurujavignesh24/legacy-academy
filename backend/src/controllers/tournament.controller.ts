@@ -46,7 +46,9 @@ const createTournamentSchema = z.object({
     .optional()
     .or(z.literal('')),
   venue: z.string().trim().min(2, 'Venue is required'),
-  level: z.enum(['DISTRICT', 'STATE', 'NATIONAL', 'INVITATIONAL']).default('DISTRICT'),
+  level: z
+    .enum(['DISTRICT', 'STATE', 'NATIONAL', 'INVITATIONAL'])
+    .default('DISTRICT'),
   registrationDeadline: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/)
@@ -74,6 +76,7 @@ const feeToggleSchema = z.object({
 const recordResultSchema = z.object({
   category: z.string().trim().min(2, 'Category is required'),
   medal: z.enum(['GOLD', 'SILVER', 'BRONZE', 'PARTICIPATION']),
+  certificateUrl: z.string().nullable().optional(),
   remarks: z.string().trim().optional().default(''),
 });
 
@@ -153,6 +156,7 @@ export async function listTournaments(
                 category: reg.result.category,
                 medal: reg.result.medal,
                 medalLabel: MEDAL_LABELS[reg.result.medal],
+                certificateUrl: reg.result.certificateUrl || '',
                 remarks: reg.result.remarks || '',
               }
             : null,
@@ -400,7 +404,7 @@ export async function recordTournamentResult(
     return;
   }
 
-  const { category, medal, remarks } = parsed.data;
+  const { category, medal, certificateUrl, remarks } = parsed.data;
 
   try {
     const registration = await prisma.tournamentRegistration.findUnique({
@@ -423,6 +427,7 @@ export async function recordTournamentResult(
           category,
           medal: medal as MedalType,
           remarks: remarks || null,
+          ...(certificateUrl !== undefined ? { certificateUrl } : {}),
         },
         create: {
           registrationId: regId,
@@ -430,6 +435,7 @@ export async function recordTournamentResult(
           tournamentId: registration.tournamentId,
           category,
           medal: medal as MedalType,
+          certificateUrl: certificateUrl || null,
           remarks: remarks || null,
         },
       });
@@ -452,6 +458,7 @@ export async function recordTournamentResult(
               title: achievementTitle,
               category: medalLabel,
               achievedDate: registration.tournament.startDate,
+              ...(certificateUrl !== undefined ? { certificateUrl } : {}),
             },
           });
         } else {
@@ -462,6 +469,7 @@ export async function recordTournamentResult(
               eventName: registration.tournament.name,
               achievedDate: registration.tournament.startDate,
               category: medalLabel,
+              certificateUrl: certificateUrl || null,
               issuedBy: 'APIOSSKA / Tournament Committee',
             },
           });
@@ -478,6 +486,7 @@ export async function recordTournamentResult(
         category: savedResult.category,
         medal: savedResult.medal,
         medalLabel: MEDAL_LABELS[savedResult.medal],
+        certificateUrl: savedResult.certificateUrl || '',
         remarks: savedResult.remarks || '',
       },
     });
@@ -527,7 +536,7 @@ export async function listParentTournaments(
           orderBy: { createdAt: 'asc' },
           include: {
             tournamentRegistrations: {
-              orderBy: { createdAt: 'desc' },
+              orderBy: { tournament: { startDate: 'desc' } },
               include: {
                 tournament: true,
                 result: true,
@@ -562,6 +571,7 @@ export async function listParentTournaments(
               category: reg.result.category,
               medal: reg.result.medal,
               medalLabel: MEDAL_LABELS[reg.result.medal],
+              certificateUrl: reg.result.certificateUrl || '',
               remarks: reg.result.remarks || '',
             }
           : null,

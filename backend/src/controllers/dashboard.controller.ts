@@ -335,14 +335,15 @@ export async function getParentDashboard(
                 tournamentRegistrations: {
                   include: {
                     tournament: true,
+                    result: true,
                   },
-                  orderBy: { createdAt: 'desc' },
+                  orderBy: { tournament: { startDate: 'desc' } },
                 },
                 achievements: {
-                  orderBy: { achievedDate: 'desc' },
+                  orderBy: [{ achievedDate: 'desc' }, { createdAt: 'desc' }],
                 },
                 beltHistory: {
-                  orderBy: { achievedDate: 'desc' },
+                  orderBy: [{ achievedDate: 'desc' }, { createdAt: 'desc' }],
                 },
               },
             },
@@ -399,12 +400,22 @@ export async function getParentDashboard(
         .filter((f) => f.status === 'PENDING' || f.status === 'OVERDUE')
         .reduce((sum, f) => sum + f.amount, 0);
 
-      const latestFeeAmount = student.feeRecords[0]?.amount ?? defaultMonthlyFee;
+      const latestFeeAmount =
+        student.monthlyFee ?? student.feeRecords[0]?.amount ?? defaultMonthlyFee;
       const latestPaidPayment = student.feeRecords
         .flatMap((f) => f.payments)
         .sort((a, b) => b.paymentDate.getTime() - a.paymentDate.getTime())[0];
 
-      const upcomingTournaments = student.tournamentRegistrations
+      const beltHistory = student.beltHistory.map((bh) => ({
+        id: bh.id,
+        beltLevel: BELT_LABELS[bh.beltLevel],
+        achievedDate: formatDisplayDate(bh.achievedDate),
+        certificateNumber: bh.certificateNumber ?? '',
+        certificateUrl: bh.certificateUrl ?? '',
+        remarks: bh.remarks ?? '',
+      }));
+
+      const tournaments = student.tournamentRegistrations
         .filter((reg) => reg.tournament.status !== 'CANCELLED')
         .map((reg) => ({
           registrationId: reg.id,
@@ -412,28 +423,34 @@ export async function getParentDashboard(
           name: reg.tournament.name,
           date: formatDisplayDate(reg.tournament.startDate),
           venue: reg.tournament.venue,
+          entryFee: reg.tournament.entryFee,
+          status: reg.tournament.status,
           categories: reg.categories,
           permissionStatus: reg.parentPermission,
+          feePaid: reg.feePaid,
+          result: reg.result
+            ? {
+                id: reg.result.id,
+                category: reg.result.category,
+                medal: reg.result.medal,
+                certificateUrl: reg.result.certificateUrl ?? '',
+                remarks: reg.result.remarks ?? '',
+              }
+            : null,
         }));
 
-      const achievements = [
-        ...student.achievements.map((ach) => ({
-          id: ach.id,
-          title: ach.title,
-          event: ach.eventName,
-          date: formatDisplayDate(ach.achievedDate),
-          medal: ach.category || 'Award',
-        })),
-        ...student.beltHistory.map((bh) => ({
-          id: `belt-${bh.id}`,
-          title: `${BELT_LABELS[bh.beltLevel]} Promotion`,
-          event: 'APIOSSKA Official Grading',
-          date: formatDisplayDate(bh.achievedDate),
-          medal: 'Certified',
-        })),
-      ];
+      const achievements = student.achievements.map((ach) => ({
+        id: ach.id,
+        title: ach.title,
+        event: ach.eventName,
+        date: formatDisplayDate(ach.achievedDate),
+        medal: ach.category || 'Award',
+        issuedBy: ach.issuedBy ?? '',
+        certificateUrl: ach.certificateUrl ?? '',
+      }));
 
       childrenData[student.id] = {
+        studentStatus: student.status,
         attendancePct,
         presentDays,
         totalSessions,
@@ -447,7 +464,8 @@ export async function getParentDashboard(
           : 'No confirmed payments yet',
         nextBeltTarget: NEXT_BELT_TARGET[student.currentBelt],
         nextExamDate: nextExam ? formatDisplayDate(nextExam.examDate) : 'TBD',
-        tournaments: upcomingTournaments,
+        beltHistory,
+        tournaments,
         achievements,
       };
     }

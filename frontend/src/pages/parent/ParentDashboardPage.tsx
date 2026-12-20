@@ -8,17 +8,64 @@ import {
   ClipboardCheck,
   Clock,
   CreditCard,
+  ExternalLink,
+  FileText,
   Loader2,
   Medal,
   Megaphone,
   Trophy,
   User,
+  X,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import StatusBadge from '../../components/StatusBadge';
 import api from '../../services/api';
 
+type MedalValue = 'GOLD' | 'SILVER' | 'BRONZE' | 'PARTICIPATION';
+
+interface BeltHistoryItem {
+  id: string;
+  beltLevel: string;
+  achievedDate: string;
+  certificateNumber: string;
+  certificateUrl: string;
+  remarks: string;
+}
+
+interface TournamentResultItem {
+  id: string;
+  category: string;
+  medal: MedalValue;
+  certificateUrl: string;
+  remarks: string;
+}
+
+interface ChildTournamentItem {
+  registrationId: string;
+  id: string;
+  name: string;
+  date: string;
+  venue: string;
+  entryFee: number;
+  status: string;
+  categories: string[];
+  permissionStatus: 'PENDING' | 'APPROVED' | 'DECLINED';
+  feePaid: boolean;
+  result: TournamentResultItem | null;
+}
+
+interface ChildAchievementItem {
+  id: string;
+  title: string;
+  event: string;
+  date: string;
+  medal: string;
+  issuedBy: string;
+  certificateUrl: string;
+}
+
 interface ChildDashboardRecord {
+  studentStatus: 'ACTIVE' | 'INACTIVE' | 'ON_LEAVE';
   attendancePct: number;
   presentDays: number;
   totalSessions: number;
@@ -30,22 +77,9 @@ interface ChildDashboardRecord {
   lastPaidDate: string;
   nextBeltTarget: string;
   nextExamDate: string;
-  tournaments: Array<{
-    registrationId: string;
-    id: string;
-    name: string;
-    date: string;
-    venue: string;
-    categories: string[];
-    permissionStatus: 'PENDING' | 'APPROVED' | 'DECLINED';
-  }>;
-  achievements: Array<{
-    id: string;
-    title: string;
-    event: string;
-    date: string;
-    medal: string;
-  }>;
+  beltHistory: BeltHistoryItem[];
+  tournaments: ChildTournamentItem[];
+  achievements: ChildAchievementItem[];
 }
 
 interface ParentDashboardPayload {
@@ -65,7 +99,14 @@ interface ParentDashboardPayload {
   }>;
 }
 
+interface CertificatePreviewState {
+  title: string;
+  subtitle?: string;
+  url: string;
+}
+
 const EMPTY_CHILD_RECORD: ChildDashboardRecord = {
+  studentStatus: 'ACTIVE',
   attendancePct: 100,
   presentDays: 0,
   totalSessions: 0,
@@ -77,9 +118,33 @@ const EMPTY_CHILD_RECORD: ChildDashboardRecord = {
   lastPaidDate: 'No confirmed payments yet',
   nextBeltTarget: 'Next Belt',
   nextExamDate: 'TBD',
+  beltHistory: [],
   tournaments: [],
   achievements: [],
 };
+
+function isPdfDataUrl(url: string): boolean {
+  return (
+    url.startsWith('data:application/pdf') ||
+    url.toLowerCase().endsWith('.pdf')
+  );
+}
+
+function getMedalBadgeVariant(
+  medal: MedalValue
+): 'success' | 'warning' | 'neutral' | 'danger' {
+  if (medal === 'GOLD') return 'warning';
+  if (medal === 'SILVER') return 'neutral';
+  if (medal === 'BRONZE') return 'danger';
+  return 'success';
+}
+
+function formatMedalLabel(medal: MedalValue): string {
+  if (medal === 'GOLD') return 'Gold Medal';
+  if (medal === 'SILVER') return 'Silver Medal';
+  if (medal === 'BRONZE') return 'Bronze Medal';
+  return 'Participation';
+}
 
 export default function ParentDashboardPage() {
   const { user, selectedChild, selectChild } = useAuth();
@@ -89,6 +154,8 @@ export default function ParentDashboardPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [approvingId, setApprovingId] = useState<string | null>(null);
+  const [certPreview, setCertPreview] =
+    useState<CertificatePreviewState | null>(null);
 
   useEffect(() => {
     let mounted = true;
@@ -266,8 +333,25 @@ export default function ParentDashboardPage() {
       </section>
 
       {/* Conditional Action Alerts */}
-      {(record.feeStatus !== 'PAID' || pendingPermissionsCount > 0) && (
+      {(record.feeStatus !== 'PAID' ||
+        pendingPermissionsCount > 0 ||
+        record.studentStatus === 'ON_LEAVE') && (
         <section className="space-y-2.5">
+          {record.studentStatus === 'ON_LEAVE' && (
+            <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3.5">
+              <Clock className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+              <div className="text-sm">
+                <p className="font-bold text-amber-900">
+                  Student Currently Marked ON LEAVE
+                </p>
+                <p className="text-amber-800 mt-0.5">
+                  Automatic monthly billing is paused for{' '}
+                  {selectedChild.fullName} until regular classes resume.
+                </p>
+              </div>
+            </div>
+          )}
+
           {record.feeStatus !== 'PAID' && (
             <div className="flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3.5">
               <AlertCircle className="w-5 h-5 text-legacy-red shrink-0 mt-0.5" />
@@ -292,8 +376,8 @@ export default function ParentDashboardPage() {
                   Tournament Participation Permission Requested
                 </p>
                 <p className="text-amber-800 mt-0.5">
-                  Review the upcoming tournament section below to submit your
-                  approval for {selectedChild.fullName}.
+                  Review the tournaments section below to submit your approval
+                  for {selectedChild.fullName}.
                 </p>
               </div>
             </div>
@@ -410,7 +494,77 @@ export default function ParentDashboardPage() {
         </div>
       </section>
 
-      {/* Weekly Timetable + Upcoming Tournaments */}
+      {/* Belt Grade History & Certificates */}
+      <section className="bg-white border border-gray-200 rounded-xl p-5">
+        <div className="flex items-center justify-between gap-2 mb-4">
+          <div>
+            <h2 className="text-base font-bold text-legacy-black">
+              Belt Grade History &amp; Certificates
+            </h2>
+            <p className="text-xs text-legacy-muted mt-0.5">
+              Every belt rank obtained by {selectedChild.fullName} with
+              downloadable certificates
+            </p>
+          </div>
+          <Award className="w-5 h-5 text-legacy-red shrink-0" />
+        </div>
+
+        {record.beltHistory.length === 0 ? (
+          <p className="text-xs text-legacy-muted py-4">
+            Official belt promotion records and certificates for{' '}
+            {selectedChild.fullName} will appear here once recorded by the
+            instructor.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {record.beltHistory.map((item) => (
+              <div
+                key={item.id}
+                className="p-4 rounded-xl border border-gray-200 bg-gray-50/70 flex items-start justify-between gap-3"
+              >
+                <div className="space-y-1 min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-sm font-bold text-legacy-black">
+                      {item.beltLevel}
+                    </span>
+                    <StatusBadge label="Certified" variant="success" />
+                  </div>
+                  <p className="text-xs text-legacy-muted">
+                    Awarded on {item.achievedDate}
+                  </p>
+                  {item.certificateNumber && (
+                    <p className="text-xs font-mono text-legacy-muted">
+                      Cert #: {item.certificateNumber}
+                    </p>
+                  )}
+                  {item.remarks && (
+                    <p className="text-xs text-legacy-muted">{item.remarks}</p>
+                  )}
+                </div>
+
+                {item.certificateUrl && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCertPreview({
+                        title: `${item.beltLevel} Certificate`,
+                        subtitle: `${selectedChild.fullName} • ${item.achievedDate}`,
+                        url: item.certificateUrl,
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg bg-red-50 border border-red-200 text-legacy-red text-xs font-semibold hover:bg-legacy-red hover:text-white transition-colors shrink-0 cursor-pointer"
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    <span>View Cert</span>
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* Weekly Timetable + Tournaments */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* Live Weekly Training Timetable */}
         <div className="lg:col-span-7 bg-white border border-gray-200 rounded-xl p-5">
@@ -469,11 +623,11 @@ export default function ParentDashboardPage() {
           </div>
         </div>
 
-        {/* Upcoming Tournaments & Live Parent Permission */}
+        {/* Tournaments: Permission, Entry Fee Status & Merit Certificates */}
         <div className="lg:col-span-5 bg-white border border-gray-200 rounded-xl p-5 flex flex-col">
           <div className="flex items-center justify-between gap-2 mb-4">
             <h2 className="text-base font-bold text-legacy-black">
-              Upcoming Tournaments
+              Tournaments &amp; Results
             </h2>
             <Trophy className="w-5 h-5 text-legacy-black shrink-0" />
           </div>
@@ -492,13 +646,22 @@ export default function ParentDashboardPage() {
                     key={tournament.registrationId}
                     className="p-4 rounded-xl border border-gray-200 bg-gray-50/80 space-y-3"
                   >
-                    <div>
-                      <p className="text-sm font-bold text-legacy-black">
-                        {tournament.name}
-                      </p>
-                      <p className="text-xs text-legacy-muted mt-1">
-                        {tournament.date} • {tournament.venue}
-                      </p>
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="text-sm font-bold text-legacy-black">
+                          {tournament.name}
+                        </p>
+                        <p className="text-xs text-legacy-muted mt-0.5">
+                          {tournament.date} • {tournament.venue}
+                          {tournament.entryFee > 0
+                            ? ` • ₹${tournament.entryFee}`
+                            : ''}
+                        </p>
+                      </div>
+                      <StatusBadge
+                        label={tournament.feePaid ? 'Fee Paid' : 'Fee Unpaid'}
+                        variant={tournament.feePaid ? 'success' : 'danger'}
+                      />
                     </div>
 
                     <div className="flex flex-wrap gap-1.5">
@@ -507,12 +670,53 @@ export default function ParentDashboardPage() {
                       ))}
                     </div>
 
+                    {/* Per-Tournament Medal & Certificate */}
+                    {tournament.result && (
+                      <div className="p-3 rounded-lg bg-white border border-gray-200 flex items-center justify-between gap-2 flex-wrap">
+                        <div className="space-y-0.5">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <StatusBadge
+                              label={formatMedalLabel(tournament.result.medal)}
+                              variant={getMedalBadgeVariant(
+                                tournament.result.medal
+                              )}
+                            />
+                            <span className="text-xs font-semibold text-legacy-black">
+                              {tournament.result.category}
+                            </span>
+                          </div>
+                          {tournament.result.remarks && (
+                            <p className="text-xs text-legacy-muted">
+                              {tournament.result.remarks}
+                            </p>
+                          )}
+                        </div>
+
+                        {tournament.result.certificateUrl && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCertPreview({
+                                title: `${tournament.name} — ${formatMedalLabel(tournament.result!.medal)}`,
+                                subtitle: `${selectedChild.fullName} • ${tournament.result?.category}`,
+                                url: tournament.result?.certificateUrl || '',
+                              })
+                            }
+                            className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg bg-red-50 border border-red-200 text-legacy-red text-xs font-semibold hover:bg-legacy-red hover:text-white transition-colors cursor-pointer"
+                          >
+                            <FileText className="w-3.5 h-3.5" />
+                            <span>View Cert</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
+
                     <div className="pt-2 border-t border-gray-200">
                       {approved ? (
                         <div className="flex items-center gap-2 text-xs font-semibold text-green-700">
                           <CheckCircle2 className="w-4 h-4 shrink-0" />
                           <span>
-                            Parent Participation Permission Approved for{' '}
+                            Parent Permission Approved for{' '}
                             {selectedChild.fullName}
                           </span>
                         </div>
@@ -539,7 +743,7 @@ export default function ParentDashboardPage() {
         </div>
       </section>
 
-      {/* Announcements + Achievements & Certificates */}
+      {/* Announcements + Extra Achievements & Certificates */}
       <section className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         {/* Academy Announcements */}
         <div className="bg-white border border-gray-200 rounded-xl p-5">
@@ -579,18 +783,18 @@ export default function ParentDashboardPage() {
           )}
         </div>
 
-        {/* Achievements & Certificates */}
+        {/* Extra Achievements & Certificates */}
         <div className="bg-white border border-gray-200 rounded-xl p-5">
           <div className="flex items-center justify-between gap-2 mb-4">
             <h2 className="text-base font-bold text-legacy-black">
-              Achievements &amp; Certificates
+              Other Achievements &amp; Awards
             </h2>
             <Medal className="w-5 h-5 text-legacy-red shrink-0" />
           </div>
 
           {record.achievements.length === 0 ? (
             <p className="text-xs text-legacy-muted py-4">
-              Medals and official belt promotion certificates for{' '}
+              Additional awards and seminar certificates for{' '}
               {selectedChild.fullName} will appear here once recorded.
             </p>
           ) : (
@@ -606,18 +810,94 @@ export default function ParentDashboardPage() {
                     </p>
                     <p className="text-xs text-legacy-muted mt-0.5">
                       {item.event} • {item.date}
+                      {item.issuedBy ? ` • ${item.issuedBy}` : ''}
                     </p>
                   </div>
-                  <StatusBadge
-                    label={item.medal}
-                    variant={item.medal === 'Gold' ? 'warning' : 'success'}
-                  />
+                  <div className="flex items-center gap-2 shrink-0">
+                    {item.certificateUrl ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCertPreview({
+                            title: item.title,
+                            subtitle: `${item.event} • ${item.date}`,
+                            url: item.certificateUrl,
+                          })
+                        }
+                        className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg bg-red-50 border border-red-200 text-legacy-red text-xs font-semibold hover:bg-legacy-red hover:text-white transition-colors cursor-pointer"
+                      >
+                        <FileText className="w-3.5 h-3.5" />
+                        <span>View Cert</span>
+                      </button>
+                    ) : (
+                      <StatusBadge
+                        label={item.medal}
+                        variant={item.medal === 'Gold' ? 'warning' : 'success'}
+                      />
+                    )}
+                  </div>
                 </div>
               ))}
             </div>
           )}
         </div>
       </section>
+
+      {/* Certificate Viewer Modal */}
+      {certPreview && (
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+          <div className="w-full max-w-3xl bg-white rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+            <div className="px-5 py-3.5 bg-legacy-black text-white flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="text-sm font-bold truncate">
+                  {certPreview.title}
+                </h3>
+                {certPreview.subtitle && (
+                  <p className="text-xs text-gray-300 truncate">
+                    {certPreview.subtitle}
+                  </p>
+                )}
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href={certPreview.url}
+                  download={`${certPreview.title.replace(/\s+/g, '-').toLowerCase()}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 h-8 px-3 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold text-white"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>Open / Save</span>
+                </a>
+                <button
+                  type="button"
+                  aria-label="Close certificate preview"
+                  onClick={() => setCertPreview(null)}
+                  className="p-1.5 rounded-lg text-gray-300 hover:text-white hover:bg-white/10 cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="p-4 bg-gray-100 flex-1 overflow-auto flex items-center justify-center">
+              {isPdfDataUrl(certPreview.url) ? (
+                <iframe
+                  title={certPreview.title}
+                  src={certPreview.url}
+                  className="w-full h-[70vh] rounded-lg border border-gray-300 bg-white"
+                />
+              ) : (
+                <img
+                  src={certPreview.url}
+                  alt={certPreview.title}
+                  className="max-w-full max-h-[72vh] object-contain rounded-lg shadow"
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

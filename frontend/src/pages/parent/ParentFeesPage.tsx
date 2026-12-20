@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   CreditCard,
   Loader2,
+  Printer,
   Receipt,
   Smartphone,
   User,
@@ -27,6 +28,15 @@ interface ParentFeeRecord {
   paymentDate?: string;
   paymentMethod?: string;
   referenceNote?: string;
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 export default function ParentFeesPage() {
@@ -94,6 +104,293 @@ export default function ParentFeesPage() {
     return 'danger';
   };
 
+  const handleDownloadPdfReceipt = (fee: ParentFeeRecord) => {
+    const receiptNo = `LEG-RCP-${fee.id.slice(-6).toUpperCase()}`;
+    const parentName = user?.fullName || 'Parent / Guardian';
+    const amountFormatted = `₹${fee.amount.toLocaleString('en-IN')}`;
+    const paidDate = fee.paymentDate || fee.dueDate;
+    const method = fee.paymentMethod || 'Confirmed';
+    const refText = fee.referenceNote || 'Verified by Instructor';
+
+    const receiptWindow = window.open('', '_blank', 'width=820,height=920');
+    if (!receiptWindow) {
+      setError(
+        'Pop-up was blocked by your browser. Please allow pop-ups to print or save the PDF receipt.'
+      );
+      return;
+    }
+
+    const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Fee Receipt - ${escapeHtml(receiptNo)}</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+      background: #f3f4f6;
+      color: #111827;
+      padding: 28px;
+    }
+    .receipt {
+      max-width: 720px;
+      margin: 0 auto;
+      background: #ffffff;
+      border: 1px solid #e5e7eb;
+      border-radius: 14px;
+      overflow: hidden;
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.06);
+    }
+    .header {
+      background: #111111;
+      color: #ffffff;
+      padding: 24px 28px;
+      border-bottom: 4px solid #dc2626;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 16px;
+    }
+    .brand h1 {
+      font-size: 20px;
+      font-weight: 800;
+      letter-spacing: 0.4px;
+    }
+    .brand p {
+      font-size: 12px;
+      color: #d1d5db;
+      margin-top: 4px;
+      line-height: 1.45;
+    }
+    .badge {
+      background: #16a34a;
+      color: #ffffff;
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.8px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+    .body {
+      padding: 26px 28px;
+    }
+    .meta-row {
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      padding-bottom: 18px;
+      border-bottom: 1px solid #e5e7eb;
+      margin-bottom: 20px;
+      font-size: 13px;
+    }
+    .meta-row strong {
+      display: block;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      color: #6b7280;
+      margin-bottom: 3px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+      margin-bottom: 22px;
+    }
+    .box {
+      background: #f9fafb;
+      border: 1px solid #e5e7eb;
+      border-radius: 10px;
+      padding: 12px 14px;
+    }
+    .box .label {
+      font-size: 11px;
+      text-transform: uppercase;
+      color: #6b7280;
+      font-weight: 700;
+    }
+    .box .value {
+      font-size: 14px;
+      font-weight: 700;
+      color: #111827;
+      margin-top: 4px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-bottom: 22px;
+    }
+    th {
+      text-align: left;
+      font-size: 11px;
+      text-transform: uppercase;
+      color: #6b7280;
+      background: #f9fafb;
+      padding: 10px 12px;
+      border-top: 1px solid #e5e7eb;
+      border-bottom: 1px solid #e5e7eb;
+    }
+    td {
+      padding: 12px;
+      font-size: 14px;
+      border-bottom: 1px solid #f3f4f6;
+    }
+    .amount-col {
+      text-align: right;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+    }
+    .total-row td {
+      background: #fef2f2;
+      font-weight: 800;
+      color: #111827;
+      border-top: 2px solid #dc2626;
+      border-bottom: none;
+    }
+    .footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 16px;
+      padding-top: 18px;
+      border-top: 1px dashed #d1d5db;
+      font-size: 12px;
+      color: #4b5563;
+    }
+    .signature {
+      text-align: right;
+    }
+    .signature strong {
+      display: block;
+      color: #111827;
+      font-size: 13px;
+      margin-bottom: 2px;
+    }
+    .actions {
+      max-width: 720px;
+      margin: 16px auto 0;
+      display: flex;
+      justify-content: flex-end;
+      gap: 10px;
+    }
+    .btn {
+      padding: 10px 18px;
+      border-radius: 8px;
+      border: none;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .btn-primary { background: #dc2626; color: #ffffff; }
+    .btn-secondary { background: #ffffff; color: #111827; border: 1px solid #d1d5db; }
+    @media print {
+      body { background: #ffffff; padding: 0; }
+      .receipt { box-shadow: none; border: none; }
+      .actions { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="receipt">
+    <div class="header">
+      <div class="brand">
+        <h1>LEGACY MARTIAL ARTS ACADEMY</h1>
+        <p>Affiliated to APIOSSKA • Okinawan Shorinryu Seibukan Karate<br/>Gym Hall, L.N. Gardens, STBL, Duvvada Road, Visakhapatnam - 530047</p>
+      </div>
+      <span class="badge">PAID RECEIPT</span>
+    </div>
+
+    <div class="body">
+      <div class="meta-row">
+        <div>
+          <strong>Receipt Number</strong>
+          <span>${escapeHtml(receiptNo)}</span>
+        </div>
+        <div>
+          <strong>Payment Date</strong>
+          <span>${escapeHtml(paidDate)}</span>
+        </div>
+        <div>
+          <strong>Payment Method</strong>
+          <span>${escapeHtml(method)}</span>
+        </div>
+      </div>
+
+      <div class="grid">
+        <div class="box">
+          <div class="label">Student Name</div>
+          <div class="value">${escapeHtml(fee.studentName)}</div>
+        </div>
+        <div class="box">
+          <div class="label">Student ID</div>
+          <div class="value">${escapeHtml(fee.studentCode)}</div>
+        </div>
+        <div class="box">
+          <div class="label">Parent / Guardian</div>
+          <div class="value">${escapeHtml(parentName)}</div>
+        </div>
+        <div class="box">
+          <div class="label">Reference / Note</div>
+          <div class="value">${escapeHtml(refText)}</div>
+        </div>
+      </div>
+
+      <table>
+        <thead>
+          <tr>
+            <th>Fee Description</th>
+            <th>Due Date</th>
+            <th class="amount-col">Amount</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>${escapeHtml(fee.billingLabel)} (Monthly Training Fee)</td>
+            <td>${escapeHtml(fee.dueDate)}</td>
+            <td class="amount-col">${escapeHtml(amountFormatted)}</td>
+          </tr>
+          <tr class="total-row">
+            <td colspan="2">Total Amount Paid</td>
+            <td class="amount-col">${escapeHtml(amountFormatted)}</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="footer">
+        <div>
+          This is a computer-generated official fee receipt.<br/>
+          Thank you for training with Legacy Martial Arts Academy.
+        </div>
+        <div class="signature">
+          <strong>G. Vignesh</strong>
+          <span>Instructor &amp; Treasurer, APIOSSKA</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="actions">
+    <button class="btn btn-secondary" onclick="window.close()">Close</button>
+    <button class="btn btn-primary" onclick="window.print()">Print / Save as PDF</button>
+  </div>
+
+  <script>
+    window.onload = function () {
+      setTimeout(function () { window.print(); }, 250);
+    };
+  </script>
+</body>
+</html>`;
+
+    receiptWindow.document.open();
+    receiptWindow.document.write(html);
+    receiptWindow.document.close();
+  };
+
   return (
     <div className="space-y-5">
       {/* Header + Child Switcher */}
@@ -103,7 +400,7 @@ export default function ParentFeesPage() {
             Monthly Fees &amp; Payment Receipts
           </h2>
           <p className="text-sm text-legacy-muted">
-            Review monthly training dues and instructor-verified payment
+            Review monthly training dues and download instructor-verified PDF
             receipts
           </p>
         </div>
@@ -180,8 +477,8 @@ export default function ParentFeesPage() {
             Direct PhonePe / UPI or Cash
           </p>
           <p className="text-xs text-legacy-muted leading-relaxed">
-            Pay monthly fees directly via PhonePe/UPI or at the dojo. Receipts
-            update here once confirmed by the instructor.
+            Pay monthly fees directly via PhonePe/UPI or at the dojo. PDF
+            receipts unlock here once confirmed by the instructor.
           </p>
         </div>
       </div>
@@ -249,10 +546,20 @@ export default function ParentFeesPage() {
                   ₹{fee.amount.toLocaleString('en-IN')}
                 </span>
                 {fee.status === 'PAID' && (
-                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-green-700 bg-green-50 border border-green-200 px-2.5 py-1 rounded-lg">
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    Receipt Confirmed
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="hidden sm:inline-flex items-center gap-1 text-xs font-semibold text-green-700 bg-green-50 border border-green-200 px-2.5 py-1 rounded-lg">
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      Confirmed
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadPdfReceipt(fee)}
+                      className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg bg-legacy-black text-white text-xs font-semibold hover:bg-gray-800 transition-colors cursor-pointer"
+                    >
+                      <Printer className="w-3.5 h-3.5" />
+                      <span>PDF Receipt</span>
+                    </button>
+                  </div>
                 )}
               </div>
             </div>

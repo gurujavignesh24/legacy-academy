@@ -4,11 +4,14 @@ import {
   AlertCircle,
   Calendar,
   CheckCircle2,
+  ExternalLink,
+  FileText,
   Loader2,
   MapPin,
   Medal,
   Trophy,
   User,
+  X,
   XCircle,
 } from 'lucide-react';
 import StatusBadge from '../../components/StatusBadge';
@@ -37,8 +40,22 @@ interface ParentTournamentEntry {
     category: string;
     medal: string;
     medalLabel: string;
+    certificateUrl?: string;
     remarks: string;
   } | null;
+}
+
+interface CertificatePreviewState {
+  title: string;
+  subtitle?: string;
+  url: string;
+}
+
+function isPdfDataUrl(url: string): boolean {
+  return (
+    url.startsWith('data:application/pdf') ||
+    url.toLowerCase().endsWith('.pdf')
+  );
 }
 
 export default function ParentTournamentsPage() {
@@ -47,6 +64,8 @@ export default function ParentTournamentsPage() {
   const [loading, setLoading] = useState(true);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [error, setError] = useState('');
+  const [certPreview, setCertPreview] =
+    useState<CertificatePreviewState | null>(null);
 
   useEffect(() => {
     let mounted = true;
@@ -117,8 +136,8 @@ export default function ParentTournamentsPage() {
             Tournaments &amp; Permissions
           </h2>
           <p className="text-sm text-legacy-muted">
-            Approve competition participation and track Kata &amp; Kumite medal
-            results
+            Approve competition participation, check entry fee status, and view
+            merit or participation certificates
           </p>
         </div>
 
@@ -203,26 +222,47 @@ export default function ParentTournamentsPage() {
                   {item.categories.map((cat) => (
                     <StatusBadge key={cat} label={cat} variant="neutral" />
                   ))}
-                  {item.entryFee > 0 && (
-                    <StatusBadge
-                      label={
-                        item.feePaid
+                  <StatusBadge
+                    label={
+                      item.entryFee > 0
+                        ? item.feePaid
                           ? `Entry Fee ₹${item.entryFee} Paid`
-                          : `Entry Fee ₹${item.entryFee} Pending`
-                      }
-                      variant={item.feePaid ? 'success' : 'warning'}
-                    />
-                  )}
+                          : `Entry Fee ₹${item.entryFee} Unpaid`
+                        : item.feePaid
+                          ? 'Fee Paid'
+                          : 'Fee Unpaid'
+                    }
+                    variant={item.feePaid ? 'success' : 'danger'}
+                  />
                 </div>
 
                 {item.result && (
-                  <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 flex items-center gap-2 text-xs text-amber-900">
-                    <Medal className="w-4 h-4 text-amber-700 shrink-0" />
-                    <span>
-                      <strong>{item.result.medalLabel}</strong> in{' '}
-                      {item.result.category}
-                      {item.result.remarks ? ` — ${item.result.remarks}` : ''}
-                    </span>
+                  <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2 text-xs text-amber-900">
+                      <Medal className="w-4 h-4 text-amber-700 shrink-0" />
+                      <span>
+                        <strong>{item.result.medalLabel}</strong> in{' '}
+                        {item.result.category}
+                        {item.result.remarks ? ` — ${item.result.remarks}` : ''}
+                      </span>
+                    </div>
+
+                    {item.result.certificateUrl && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCertPreview({
+                            title: `${item.tournamentName} — ${item.result?.medalLabel}`,
+                            subtitle: `${item.studentName} • ${item.result?.category}`,
+                            url: item.result?.certificateUrl || '',
+                          })
+                        }
+                        className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg bg-white border border-red-200 text-legacy-red text-xs font-semibold hover:bg-legacy-red hover:text-white transition-colors cursor-pointer"
+                      >
+                        <FileText className="w-3.5 h-3.5" />
+                        <span>View Cert</span>
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
@@ -279,6 +319,62 @@ export default function ParentTournamentsPage() {
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {/* Certificate Viewer Modal */}
+      {certPreview && (
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+          <div className="w-full max-w-3xl bg-white rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+            <div className="px-5 py-3.5 bg-legacy-black text-white flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="text-sm font-bold truncate">
+                  {certPreview.title}
+                </h3>
+                {certPreview.subtitle && (
+                  <p className="text-xs text-gray-300 truncate">
+                    {certPreview.subtitle}
+                  </p>
+                )}
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href={certPreview.url}
+                  download={`${certPreview.title.replace(/\s+/g, '-').toLowerCase()}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 h-8 px-3 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold text-white"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>Open / Save</span>
+                </a>
+                <button
+                  type="button"
+                  aria-label="Close certificate preview"
+                  onClick={() => setCertPreview(null)}
+                  className="p-1.5 rounded-lg text-gray-300 hover:text-white hover:bg-white/10 cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="p-4 bg-gray-100 flex-1 overflow-auto flex items-center justify-center">
+              {isPdfDataUrl(certPreview.url) ? (
+                <iframe
+                  title={certPreview.title}
+                  src={certPreview.url}
+                  className="w-full h-[70vh] rounded-lg border border-gray-300 bg-white"
+                />
+              ) : (
+                <img
+                  src={certPreview.url}
+                  alt={certPreview.title}
+                  className="max-w-full max-h-[72vh] object-contain rounded-lg shadow"
+                />
+              )}
+            </div>
+          </div>
         </div>
       )}
     </div>
