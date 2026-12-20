@@ -57,20 +57,25 @@ function getCurrentBillingInfo() {
   const year = istDate.getUTCFullYear();
   const monthIndex = istDate.getUTCMonth();
   const monthNumber = String(monthIndex + 1).padStart(2, '0');
+  const dayNumber = String(istDate.getUTCDate()).padStart(2, '0');
   const billingMonth = `${year}-${monthNumber}`;
   const billingLabel = `${MONTH_NAMES[monthIndex]} ${year}`;
   const dueDate = new Date(`${year}-${monthNumber}-10T00:00:00.000Z`);
-  return { billingMonth, billingLabel, dueDate };
+  const todayStart = new Date(
+    `${year}-${monthNumber}-${dayNumber}T00:00:00.000Z`
+  );
+  return { billingMonth, billingLabel, dueDate, todayStart };
 }
 
 /**
- * Automatically generates the current month's PENDING fee for all ACTIVE students
- * who have not yet been billed for this month.
- * Because `lastBilledMonth` is updated immediately, deleting a fee record for an
- * absent student keeps them removed for the rest of this month without regenerating.
+ * 1. Automatically generates the current month's PENDING fee for all ACTIVE
+ *    students who have not yet been billed for this month.
+ * 2. Automatically flips any unpaid PENDING monthly fees past their dueDate
+ *    (in IST) to OVERDUE.
  */
 async function ensureCurrentMonthFees(): Promise<void> {
-  const { billingMonth, billingLabel, dueDate } = getCurrentBillingInfo();
+  const { billingMonth, billingLabel, dueDate, todayStart } =
+    getCurrentBillingInfo();
 
   const unbilledStudents = await prisma.student.findMany({
     where: {
@@ -87,45 +92,55 @@ async function ensureCurrentMonthFees(): Promise<void> {
     },
   });
 
-  if (unbilledStudents.length === 0) return;
+  if (unbilledStudents.length > 0) {
+    const structure = await prisma.feeStructure.findFirst({
+      where: { feeType: 'MONTHLY', isActive: true },
+      select: { id: true },
+    });
 
-  const structure = await prisma.feeStructure.findFirst({
-    where: { feeType: 'MONTHLY', isActive: true },
-    select: { id: true },
-  });
+    const existingRecords = await prisma.feeRecord.findMany({
+      where: {
+        feeType: 'MONTHLY',
+        billingMonth,
+        studentId: { in: unbilledStudents.map((s) => s.id) },
+      },
+      select: { studentId: true },
+    });
 
-  const existingRecords = await prisma.feeRecord.findMany({
+    const alreadyHasRecord = new Set(existingRecords.map((r) => r.studentId));
+    const recordsToCreate = unbilledStudents
+      .filter((s) => !alreadyHasRecord.has(s.id))
+      .map((s) => ({
+        studentId: s.id,
+        feeStructureId: structure?.id ?? null,
+        feeType: 'MONTHLY' as const,
+        billingMonth,
+        billingLabel,
+        amount: s.monthlyFee,
+        dueDate,
+        status: 'PENDING' as const,
+      }));
+
+    await prisma.$transaction(async (tx) => {
+      if (recordsToCreate.length > 0) {
+        await tx.feeRecord.createMany({ data: recordsToCreate });
+      }
+
+      await tx.student.updateMany({
+        where: { id: { in: unbilledStudents.map((s) => s.id) } },
+        data: { lastBilledMonth: billingMonth },
+      });
+    });
+  }
+
+  // Flip past-due PENDING monthly fees to OVERDUE automatically
+  await prisma.feeRecord.updateMany({
     where: {
       feeType: 'MONTHLY',
-      billingMonth,
-      studentId: { in: unbilledStudents.map((s) => s.id) },
+      status: 'PENDING',
+      dueDate: { lt: todayStart },
     },
-    select: { studentId: true },
-  });
-
-  const alreadyHasRecord = new Set(existingRecords.map((r) => r.studentId));
-  const recordsToCreate = unbilledStudents
-    .filter((s) => !alreadyHasRecord.has(s.id))
-    .map((s) => ({
-      studentId: s.id,
-      feeStructureId: structure?.id ?? null,
-      feeType: 'MONTHLY' as const,
-      billingMonth,
-      billingLabel,
-      amount: s.monthlyFee,
-      dueDate,
-      status: 'PENDING' as const,
-    }));
-
-  await prisma.$transaction(async (tx) => {
-    if (recordsToCreate.length > 0) {
-      await tx.feeRecord.createMany({ data: recordsToCreate });
-    }
-
-    await tx.student.updateMany({
-      where: { id: { in: unbilledStudents.map((s) => s.id) } },
-      data: { lastBilledMonth: billingMonth },
-    });
+    data: { status: 'OVERDUE' },
   });
 }
 
@@ -143,6 +158,16 @@ export async function listFees(_req: AuthRequest, res: Response): Promise<void> 
               id: true,
               studentCode: true,
               fullName: true,
+              parent: {
+                select: {
+                  user: {
+                    select: {
+                      fullName: true,
+                      phone: true,
+                    },
+                  },
+                },
+              },
             },
           },
           payments: {
@@ -170,7 +195,10 @@ export async function listFees(_req: AuthRequest, res: Response): Promise<void> 
         studentId: item.student.id,
         studentCode: item.student.studentCode,
         studentName: item.student.fullName,
+        parentName: item.student.parent.user.fullName,
+        parentPhone: item.student.parent.user.phone,
         feeType: 'MONTHLY' as const,
+        billingMonth: item.billingMonth,
         billingLabel: item.billingLabel,
         amount: item.amount,
         dueDate: formatDateOnly(item.dueDate),
@@ -247,6 +275,7 @@ export async function listParentFees(
           studentId: student.id,
           studentCode: student.studentCode,
           studentName: student.fullName,
+          billingMonth: item.billingMonth,
           billingLabel: item.billingLabel,
           amount: item.amount,
           dueDate: formatDateOnly(item.dueDate),
@@ -300,7 +329,21 @@ export async function createFeeRecord(
   try {
     const student = await prisma.student.findUnique({
       where: { id: studentId },
-      select: { id: true, studentCode: true, fullName: true },
+      select: {
+        id: true,
+        studentCode: true,
+        fullName: true,
+        parent: {
+          select: {
+            user: {
+              select: {
+                fullName: true,
+                phone: true,
+              },
+            },
+          },
+        },
+      },
     });
 
     if (!student) {
@@ -335,7 +378,10 @@ export async function createFeeRecord(
         studentId: student.id,
         studentCode: student.studentCode,
         studentName: student.fullName,
+        parentName: student.parent.user.fullName,
+        parentPhone: student.parent.user.phone,
         feeType: 'MONTHLY',
+        billingMonth: created.billingMonth,
         billingLabel: created.billingLabel,
         amount: created.amount,
         dueDate: formatDateOnly(created.dueDate),

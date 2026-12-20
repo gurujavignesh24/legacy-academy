@@ -5,7 +5,9 @@ import {
   AlertCircle,
   CheckCircle2,
   CreditCard,
+  Download,
   Loader2,
+  MessageCircle,
   Plus,
   Search,
   Trash2,
@@ -17,12 +19,18 @@ import api from '../../services/api';
 type FeeStatus = 'PAID' | 'PENDING' | 'OVERDUE';
 type PaymentMethod = 'PhonePe / UPI' | 'Cash' | 'Bank Transfer';
 
+const ACADEMY_NAME = 'Legacy Martial Arts Academy';
+const UPI_PHONE = '8125422916';
+
 interface FeeRecordItem {
   id: string;
   studentId: string;
   studentCode: string;
   studentName: string;
+  parentName?: string;
+  parentPhone?: string;
   feeType: 'MONTHLY';
+  billingMonth?: string;
   billingLabel: string;
   amount: number;
   dueDate: string;
@@ -53,6 +61,37 @@ function getDefaultBillingFields() {
   };
 }
 
+function buildWhatsAppReminderUrl(fee: FeeRecordItem): string | null {
+  const digits = (fee.parentPhone ?? '').replace(/\D/g, '');
+  if (!digits) return null;
+  const intlPhone = digits.length === 10 ? `91${digits}` : digits;
+  const greeting = fee.parentName ? `Hello ${fee.parentName},` : 'Hello,';
+  const statusLine =
+    fee.status === 'OVERDUE'
+      ? `is now *OVERDUE* (Due Date: ${fee.dueDate}).`
+      : `is due by *${fee.dueDate}*.`;
+
+  const message = [
+    greeting,
+    '',
+    `This is a polite reminder from *${ACADEMY_NAME}* that the monthly fee for *${fee.studentName}* (${fee.studentCode}) for *${fee.billingLabel}* (₹${fee.amount.toLocaleString('en-IN')}) ${statusLine}`,
+    '',
+    `Kindly pay via PhonePe / UPI (${UPI_PHONE}) or Cash at the dojo and share the payment screenshot here for confirmation.`,
+    '',
+    'Thank you!',
+  ].join('\n');
+
+  return `https://wa.me/${intlPhone}?text=${encodeURIComponent(message)}`;
+}
+
+function escapeCsvCell(value: string | number | undefined): string {
+  const text = value === undefined || value === null ? '' : String(value);
+  if (/[",\n]/.test(text)) {
+    return `"${text.replace(/"/g, '""')}"`;
+  }
+  return text;
+}
+
 export default function FeesPage() {
   const defaults = useMemo(() => getDefaultBillingFields(), []);
 
@@ -63,6 +102,7 @@ export default function FeesPage() {
   const [error, setError] = useState('');
 
   const [searchQuery, setSearchQuery] = useState('');
+  const [monthFilter, setMonthFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | FeeStatus>('ALL');
 
   // Confirm Payment Modal state
@@ -218,31 +258,101 @@ export default function FeesPage() {
     }
   };
 
+  const monthOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    fees.forEach((f) => {
+      const key = f.billingMonth || f.billingLabel;
+      if (!map.has(key)) {
+        map.set(key, f.billingLabel);
+      }
+    });
+    return Array.from(map.entries())
+      .sort((a, b) => b[0].localeCompare(a[0]))
+      .map(([value, label]) => ({ value, label }));
+  }, [fees]);
+
+  const monthScopedFees = useMemo(() => {
+    if (monthFilter === 'ALL') return fees;
+    return fees.filter(
+      (item) => (item.billingMonth || item.billingLabel) === monthFilter
+    );
+  }, [fees, monthFilter]);
+
   const filteredFees = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return fees.filter((item) => {
+    return monthScopedFees.filter((item) => {
       const matchesSearch =
         !q ||
         item.studentName.toLowerCase().includes(q) ||
         item.studentCode.toLowerCase().includes(q) ||
-        item.billingLabel.toLowerCase().includes(q);
+        item.billingLabel.toLowerCase().includes(q) ||
+        (item.parentPhone ?? '').includes(q);
       const matchesStatus =
         statusFilter === 'ALL' || item.status === statusFilter;
       return matchesSearch && matchesStatus;
     });
-  }, [fees, searchQuery, statusFilter]);
+  }, [monthScopedFees, searchQuery, statusFilter]);
 
   const totals = useMemo(() => {
     let collected = 0;
     let pending = 0;
     let overdueCount = 0;
-    fees.forEach((f) => {
+    monthScopedFees.forEach((f) => {
       if (f.status === 'PAID') collected += f.amount;
       else pending += f.amount;
       if (f.status === 'OVERDUE') overdueCount += 1;
     });
     return { collected, pending, overdueCount };
-  }, [fees]);
+  }, [monthScopedFees]);
+
+  const handleExportCsv = () => {
+    if (filteredFees.length === 0) return;
+
+    const headers = [
+      'Student Code',
+      'Student Name',
+      'Parent Name',
+      'Parent Phone',
+      'Billing Month',
+      'Amount (INR)',
+      'Due Date',
+      'Status',
+      'Payment Date',
+      'Payment Method',
+      'Reference Note',
+    ];
+
+    const rows = filteredFees.map((f) => [
+      f.studentCode,
+      f.studentName,
+      f.parentName ?? '',
+      f.parentPhone ?? '',
+      f.billingLabel,
+      f.amount,
+      f.dueDate,
+      f.status,
+      f.paymentDate ?? '',
+      f.paymentMethod ?? '',
+      f.referenceNote ?? '',
+    ]);
+
+    const csvContent =
+      '\uFEFF' +
+      [headers, ...rows]
+        .map((row) => row.map(escapeCsvCell).join(','))
+        .join('\n');
+
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    const suffix = monthFilter === 'ALL' ? 'all-months' : monthFilter;
+    link.href = url;
+    link.download = `legacy-fees-${suffix}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
 
   const getStatusVariant = (status: FeeStatus) => {
     if (status === 'PAID') return 'success';
@@ -259,18 +369,31 @@ export default function FeesPage() {
             Monthly Fees &amp; Payment Records
           </h2>
           <p className="text-sm text-legacy-muted">
-            Auto-generated on the 1st of every month for all active students
+            Auto-generated on the 1st of every month; unpaid records turn
+            OVERDUE after the due date
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setShowAddModal(true)}
-          className="inline-flex items-center justify-center gap-2 h-11 px-4 rounded-lg bg-legacy-red text-white text-sm font-semibold hover:bg-legacy-red-hover cursor-pointer"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Add Monthly Fee</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            disabled={filteredFees.length === 0}
+            className="inline-flex items-center justify-center gap-2 h-11 px-4 rounded-lg border border-gray-300 bg-white text-legacy-black text-sm font-semibold hover:bg-gray-50 disabled:opacity-50 cursor-pointer"
+          >
+            <Download className="w-4 h-4" />
+            <span>Export CSV</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowAddModal(true)}
+            className="inline-flex items-center justify-center gap-2 h-11 px-4 rounded-lg bg-legacy-red text-white text-sm font-semibold hover:bg-legacy-red-hover cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Add Monthly Fee</span>
+          </button>
+        </div>
       </div>
 
       {error && (
@@ -317,24 +440,39 @@ export default function FeesPage() {
             {totals.overdueCount}
           </p>
           <p className="text-xs text-legacy-muted mt-1">
-            Requires immediate parent reminder
+            Past due date — send WhatsApp reminder
           </p>
         </div>
       </div>
 
-      {/* Search & Status Filter */}
+      {/* Search, Month & Status Filter */}
       <div className="bg-white border border-gray-200 rounded-xl p-4 grid grid-cols-1 sm:grid-cols-12 gap-3">
-        <div className="sm:col-span-8 relative">
+        <div className="sm:col-span-6 relative">
           <Search className="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
-            placeholder="Search by student name, ID, or billing month..."
+            placeholder="Search by student name, ID, parent phone, or month..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className="w-full h-11 pl-10 pr-3.5 rounded-lg border border-gray-300 text-sm focus:outline-none focus:border-legacy-black"
           />
         </div>
-        <div className="sm:col-span-4">
+        <div className="sm:col-span-3">
+          <select
+            aria-label="Filter by Billing Month"
+            value={monthFilter}
+            onChange={(e) => setMonthFilter(e.target.value)}
+            className="w-full h-11 px-3 rounded-lg border border-gray-300 bg-white text-sm focus:outline-none focus:border-legacy-black"
+          >
+            <option value="ALL">All Months</option>
+            {monthOptions.map((m) => (
+              <option key={m.value} value={m.value}>
+                {m.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="sm:col-span-3">
           <select
             aria-label="Filter by Fee Status"
             value={statusFilter}
@@ -363,72 +501,91 @@ export default function FeesPage() {
             No matching monthly fee records found.
           </div>
         ) : (
-          filteredFees.map((fee) => (
-            <div
-              key={fee.id}
-              className="p-4 flex flex-col md:flex-row md:items-center md:justify-between gap-3 hover:bg-gray-50/70"
-            >
-              <div className="space-y-1">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <p className="text-sm font-bold text-legacy-black">
-                    {fee.studentName}
+          filteredFees.map((fee) => {
+            const whatsappUrl = buildWhatsAppReminderUrl(fee);
+            return (
+              <div
+                key={fee.id}
+                className="p-4 flex flex-col md:flex-row md:items-center md:justify-between gap-3 hover:bg-gray-50/70"
+              >
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <p className="text-sm font-bold text-legacy-black">
+                      {fee.studentName}
+                    </p>
+                    <span className="text-xs font-mono text-legacy-muted">
+                      {fee.studentCode}
+                    </span>
+                    <StatusBadge label="Monthly" variant="neutral" />
+                    <StatusBadge
+                      label={fee.status}
+                      variant={getStatusVariant(fee.status)}
+                    />
+                  </div>
+
+                  <p className="text-xs text-legacy-muted">
+                    {fee.billingLabel} • Due: {fee.dueDate}
+                    {fee.status === 'PAID' && fee.paymentDate
+                      ? ` • Paid on ${fee.paymentDate} via ${fee.paymentMethod} (${fee.referenceNote})`
+                      : ''}
                   </p>
-                  <span className="text-xs font-mono text-legacy-muted">
-                    {fee.studentCode}
-                  </span>
-                  <StatusBadge label="Monthly" variant="neutral" />
-                  <StatusBadge
-                    label={fee.status}
-                    variant={getStatusVariant(fee.status)}
-                  />
                 </div>
 
-                <p className="text-xs text-legacy-muted">
-                  {fee.billingLabel} • Due: {fee.dueDate}
-                  {fee.status === 'PAID' && fee.paymentDate
-                    ? ` • Paid on ${fee.paymentDate} via ${fee.paymentMethod} (${fee.referenceNote})`
-                    : ''}
-                </p>
-              </div>
-
-              <div className="flex items-center justify-between md:justify-end gap-2.5 shrink-0">
-                <span className="text-base font-extrabold text-legacy-black tabular-nums mr-1.5">
-                  ₹{fee.amount.toLocaleString('en-IN')}
-                </span>
-
-                {fee.status === 'PAID' ? (
-                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-green-700 px-3 py-2 rounded-lg bg-green-50 border border-green-200">
-                    <CheckCircle2 className="w-4 h-4" />
-                    Confirmed
+                <div className="flex items-center flex-wrap justify-between md:justify-end gap-2 shrink-0">
+                  <span className="text-base font-extrabold text-legacy-black tabular-nums mr-1.5">
+                    ₹{fee.amount.toLocaleString('en-IN')}
                   </span>
-                ) : (
+
+                  {fee.status === 'PAID' ? (
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-green-700 px-3 py-2 rounded-lg bg-green-50 border border-green-200">
+                      <CheckCircle2 className="w-4 h-4" />
+                      Confirmed
+                    </span>
+                  ) : (
+                    <>
+                      {whatsappUrl && (
+                        <a
+                          href={whatsappUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title={`Send WhatsApp reminder to ${fee.parentName || fee.parentPhone}`}
+                          className="h-10 px-3 rounded-lg bg-green-600 text-white text-xs font-semibold hover:bg-green-700 inline-flex items-center gap-1.5 transition-colors"
+                        >
+                          <MessageCircle className="w-4 h-4" />
+                          <span>Remind</span>
+                        </a>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmingFee(fee);
+                          setPaymentMethod('PhonePe / UPI');
+                          setPaymentDate(
+                            new Date().toISOString().split('T')[0]
+                          );
+                          setReferenceNote('');
+                        }}
+                        className="h-10 px-3.5 rounded-lg bg-legacy-black text-white text-xs font-semibold hover:bg-gray-800 inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <CreditCard className="w-4 h-4" />
+                        <span>Confirm Payment</span>
+                      </button>
+                    </>
+                  )}
+
                   <button
                     type="button"
-                    onClick={() => {
-                      setConfirmingFee(fee);
-                      setPaymentMethod('PhonePe / UPI');
-                      setPaymentDate(new Date().toISOString().split('T')[0]);
-                      setReferenceNote('');
-                    }}
-                    className="h-10 px-3.5 rounded-lg bg-legacy-black text-white text-xs font-semibold hover:bg-gray-800 inline-flex items-center gap-1.5 cursor-pointer"
+                    aria-label={`Delete fee record for ${fee.studentName}`}
+                    title="Remove fee record (absent / wrong entry)"
+                    onClick={() => setFeeToDelete(fee)}
+                    className="inline-flex items-center justify-center h-10 w-10 rounded-lg border border-red-200 bg-white text-legacy-red hover:bg-legacy-red hover:text-white transition-colors cursor-pointer"
                   >
-                    <CreditCard className="w-4 h-4" />
-                    <span>Confirm Payment</span>
+                    <Trash2 className="w-4 h-4" />
                   </button>
-                )}
-
-                <button
-                  type="button"
-                  aria-label={`Delete fee record for ${fee.studentName}`}
-                  title="Remove fee record (absent / wrong entry)"
-                  onClick={() => setFeeToDelete(fee)}
-                  className="inline-flex items-center justify-center h-10 w-10 rounded-lg border border-red-200 bg-white text-legacy-red hover:bg-legacy-red hover:text-white transition-colors cursor-pointer"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
+                </div>
               </div>
-            </div>
-          ))
+            );
+          })
         )}
       </div>
 
