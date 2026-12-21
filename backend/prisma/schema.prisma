@@ -59,6 +59,13 @@ enum FeeStatus {
   WAIVED
 }
 
+enum FeeProofStatus {
+  NONE
+  PENDING_VERIFICATION
+  APPROVED
+  REJECTED
+}
+
 enum PaymentMethod {
   UPI_PHONEPE
   CASH
@@ -142,6 +149,7 @@ model User {
   parentProfile         Parent?
   markedAttendances     Attendance[]             @relation("MarkedAttendance")
   confirmedPayments     Payment[]                @relation("ConfirmedPayments")
+  reviewedPaymentProofs PaymentProof[]           @relation("ReviewedPaymentProofs")
   tournamentPermissions TournamentRegistration[] @relation("TournamentPermissions")
   announcements         Announcement[]           @relation("PublishedAnnouncements")
   notifications         Notification[]
@@ -257,6 +265,15 @@ model Attendance {
 // 4. FEES & PAYMENTS
 // ==========================================
 
+model PaymentSettings {
+  id         String   @id @default("default")
+  upiId      String
+  payeeName  String   @default("Legacy Martial Arts Academy")
+  qrImageUrl String?
+  notes      String?
+  updatedAt  DateTime @updatedAt
+}
+
 model FeeStructure {
   id          String   @id @default(cuid())
   name        String   @unique
@@ -286,6 +303,7 @@ model FeeRecord {
   student      Student       @relation(fields: [studentId], references: [id], onDelete: Cascade)
   feeStructure FeeStructure? @relation(fields: [feeStructureId], references: [id], onDelete: SetNull)
   payments     Payment[]
+  proofs       PaymentProof[]
 
   @@index([studentId, status])
   @@index([billingMonth])
@@ -306,6 +324,25 @@ model Payment {
   confirmedBy User?     @relation("ConfirmedPayments", fields: [confirmedById], references: [id], onDelete: SetNull)
 
   @@index([feeRecordId])
+}
+
+model PaymentProof {
+  id             String         @id @default(cuid())
+  feeRecordId    String
+  amountPaid     Int
+  utrNumber      String
+  screenshotUrl  String
+  status         FeeProofStatus @default(PENDING_VERIFICATION)
+  reviewNote     String?
+  reviewedById   String?
+  reviewedAt     DateTime?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  feeRecord  FeeRecord @relation(fields: [feeRecordId], references: [id], onDelete: Cascade)
+  reviewedBy User?     @relation("ReviewedPaymentProofs", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@index([feeRecordId, status])
 }
 
 // ==========================================
@@ -447,7 +484,7 @@ model TournamentResult {
 
   registration TournamentRegistration @relation(fields: [registrationId], references: [id], onDelete: Cascade)
   student      Student                @relation(fields: [studentId], references: [id], onDelete: Cascade)
-  tournament   Tournament             @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  tournament   Tournament             @relation(fields: [tournamentId], references: [id], onDelete: SetNull)
 }
 
 model Achievement {

@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import {
+  checkInByQr,
   getDailyAttendance,
   saveBulkAttendance,
 } from '../controllers/attendance.controller';
@@ -11,5 +12,6 @@ router.use(authenticate, requireRole('ADMIN'));
 
 router.get('/', getDailyAttendance);
 router.post('/bulk', saveBulkAttendance);
+router.post('/check-in', checkInByQr);
 
 export default router;

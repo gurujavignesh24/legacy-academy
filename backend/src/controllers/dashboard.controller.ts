@@ -1,4 +1,5 @@
 import { Response } from 'express';
+import { z } from 'zod';
 import type { AnnouncementScope, BeltLevel, FeeStatus } from '@prisma/client';
 import { prisma } from '../config/prisma';
 import type { AuthRequest } from '../middleware/auth.middleware';
@@ -553,6 +554,61 @@ export async function approveTournamentPermission(
     res.status(500).json({
       success: false,
       message: 'Unable to save tournament permission.',
+    });
+  }
+}
+
+const updateParentProfileSchema = z.object({
+  emergencyPhone: z
+    .string()
+    .trim()
+    .min(8, 'Enter a valid emergency phone number')
+    .max(20)
+    .optional()
+    .or(z.literal('')),
+  address: z.string().trim().max(300).optional().or(z.literal('')),
+  occupation: z.string().trim().max(120).optional().or(z.literal('')),
+});
+
+export async function updateParentProfile(
+  req: AuthRequest,
+  res: Response
+): Promise<void> {
+  if (!req.user) {
+    res.status(401).json({ success: false, message: 'Unauthorized' });
+    return;
+  }
+
+  const parsed = updateParentProfileSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({
+      success: false,
+      message: parsed.error.issues[0]?.message || 'Invalid profile details.',
+    });
+    return;
+  }
+
+  try {
+    const updated = await prisma.parent.update({
+      where: { userId: req.user.userId },
+      data: {
+        emergencyPhone: parsed.data.emergencyPhone || null,
+        address: parsed.data.address || null,
+        occupation: parsed.data.occupation || null,
+      },
+      select: {
+        emergencyPhone: true,
+        address: true,
+        occupation: true,
+      },
+    });
+
+    res.status(200).json({ success: true, profile: updated });
+  } catch (error) {
+    console.error('updateParentProfile error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to update parent contact details.',
     });
   }
 }

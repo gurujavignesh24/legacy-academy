@@ -27,12 +27,29 @@ const bulkAttendanceSchema = z.object({
     .min(1, 'Please mark attendance for at least one student'),
 });
 
+const qrCheckInSchema = z.object({
+  code: z.string().trim().min(2, 'Student code or QR payload is required'),
+  date: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
+});
+
+function parseStudentCodeFromQr(rawCode: string): string {
+  const trimmed = rawCode.trim().toUpperCase();
+  if (trimmed.startsWith('LEGACY_ATTENDANCE:')) {
+    return trimmed.replace('LEGACY_ATTENDANCE:', '').trim();
+  }
+  return trimmed;
+}
+
 export async function getDailyAttendance(
   req: AuthRequest,
   res: Response
 ): Promise<void> {
   const dateParam =
-    typeof req.query.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.date)
+    typeof req.query.date === 'string' &&
+    /^\d{4}-\d{2}-\d{2}$/.test(req.query.date)
       ? req.query.date
       : new Date().toISOString().split('T')[0];
 
@@ -89,7 +106,9 @@ export async function getDailyAttendance(
         fullName: s.fullName,
         beltLevel: BELT_TO_LABEL[s.currentBelt],
         batchId: s.batchId ?? '',
-        batchName: s.batch ? `${s.batch.name} (${s.batch.timing})` : 'Unassigned',
+        batchName: s.batch
+          ? `${s.batch.name} (${s.batch.timing})`
+          : 'Unassigned',
       })),
       records: recordMap,
     });
@@ -162,6 +181,82 @@ export async function saveBulkAttendance(
     res.status(500).json({
       success: false,
       message: 'Failed to save attendance records.',
+    });
+  }
+}
+
+export async function checkInByQr(
+  req: AuthRequest,
+  res: Response
+): Promise<void> {
+  const parsed = qrCheckInSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({
+      success: false,
+      message: parsed.error.issues[0]?.message || 'Invalid QR code.',
+    });
+    return;
+  }
+
+  const studentCode = parseStudentCodeFromQr(parsed.data.code);
+  const dateStr =
+    parsed.data.date || new Date().toISOString().split('T')[0];
+  const sessionDate = new Date(dateStr);
+  const markedById = req.user?.userId ?? null;
+
+  try {
+    const student = await prisma.student.findUnique({
+      where: { studentCode },
+      include: { batch: true },
+    });
+
+    if (!student) {
+      res.status(404).json({
+        success: false,
+        message: `No student found for code "${studentCode}".`,
+      });
+      return;
+    }
+
+    await prisma.attendance.upsert({
+      where: {
+        studentId_date: {
+          studentId: student.id,
+          date: sessionDate,
+        },
+      },
+      update: {
+        status: 'PRESENT',
+        batchId: student.batchId ?? null,
+        markedById,
+      },
+      create: {
+        studentId: student.id,
+        batchId: student.batchId ?? null,
+        date: sessionDate,
+        status: 'PRESENT',
+        markedById,
+      },
+    });
+
+    res.status(200).json({
+      success: true,
+      message: `Marked ${student.fullName} PRESENT for ${dateStr}.`,
+      student: {
+        id: student.id,
+        studentCode: student.studentCode,
+        fullName: student.fullName,
+        beltLevel: BELT_TO_LABEL[student.currentBelt],
+        batchName: student.batch
+          ? `${student.batch.name} (${student.batch.timing})`
+          : 'Unassigned',
+      },
+    });
+  } catch (error) {
+    console.error('checkInByQr error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to check in student via QR.',
     });
   }
 }

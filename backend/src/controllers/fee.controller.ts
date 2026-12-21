@@ -46,13 +46,46 @@ const confirmPaymentSchema = z.object({
   referenceNote: z.string().trim().optional().default(''),
 });
 
+const updatePaymentSettingsSchema = z.object({
+  upiId: z
+    .string()
+    .trim()
+    .min(3, 'UPI ID is required')
+    .max(120, 'UPI ID is too long'),
+  payeeName: z
+    .string()
+    .trim()
+    .min(2, 'Payee name is required')
+    .max(120, 'Payee name is too long'),
+  qrImageUrl: z.string().nullable().optional(),
+  notes: z.string().trim().max(300).nullable().optional(),
+});
+
+const submitProofSchema = z.object({
+  utrNumber: z
+    .string()
+    .trim()
+    .min(4, 'Enter a valid UTR / transaction reference number')
+    .max(80),
+  screenshotUrl: z.string().min(10, 'Please upload a payment screenshot'),
+  amountPaid: z.number().int().positive().optional(),
+});
+
+const rejectProofSchema = z.object({
+  reviewNote: z
+    .string()
+    .trim()
+    .max(300)
+    .optional()
+    .default('Screenshot or UTR could not be verified. Please re-upload.'),
+});
+
 function formatDateOnly(date: Date): string {
   return date.toISOString().split('T')[0];
 }
 
 function getCurrentBillingInfo() {
   const now = new Date();
-  // Use IST (UTC+5:30) so monthly fees roll over on the 1st in India
   const istDate = new Date(now.getTime() + 5.5 * 60 * 60 * 1000);
   const year = istDate.getUTCFullYear();
   const monthIndex = istDate.getUTCMonth();
@@ -67,12 +100,6 @@ function getCurrentBillingInfo() {
   return { billingMonth, billingLabel, dueDate, todayStart };
 }
 
-/**
- * 1. Automatically generates the current month's PENDING fee for all ACTIVE
- *    students who have not yet been billed for this month.
- * 2. Automatically flips any unpaid PENDING monthly fees past their dueDate
- *    (in IST) to OVERDUE.
- */
 async function ensureCurrentMonthFees(): Promise<void> {
   const { billingMonth, billingLabel, dueDate, todayStart } =
     getCurrentBillingInfo();
@@ -133,7 +160,6 @@ async function ensureCurrentMonthFees(): Promise<void> {
     });
   }
 
-  // Flip past-due PENDING monthly fees to OVERDUE automatically
   await prisma.feeRecord.updateMany({
     where: {
       feeType: 'MONTHLY',
@@ -144,11 +170,99 @@ async function ensureCurrentMonthFees(): Promise<void> {
   });
 }
 
+export async function getPaymentSettings(
+  _req: AuthRequest,
+  res: Response
+): Promise<void> {
+  try {
+    const settings = await prisma.paymentSettings.findUnique({
+      where: { id: 'default' },
+    });
+
+    res.status(200).json({
+      success: true,
+      settings: settings
+        ? {
+            upiId: settings.upiId,
+            payeeName: settings.payeeName,
+            qrImageUrl: settings.qrImageUrl || '',
+            notes: settings.notes || '',
+            updatedAt: settings.updatedAt.toISOString(),
+          }
+        : {
+            upiId: '',
+            payeeName: 'Legacy Martial Arts Academy',
+            qrImageUrl: '',
+            notes: '',
+            updatedAt: null,
+          },
+    });
+  } catch (error) {
+    console.error('getPaymentSettings error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to load UPI payment settings.',
+    });
+  }
+}
+
+export async function updatePaymentSettings(
+  req: AuthRequest,
+  res: Response
+): Promise<void> {
+  const parsed = updatePaymentSettingsSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({
+      success: false,
+      message: parsed.error.issues[0]?.message || 'Invalid UPI settings.',
+    });
+    return;
+  }
+
+  const { upiId, payeeName, qrImageUrl, notes } = parsed.data;
+
+  try {
+    const saved = await prisma.paymentSettings.upsert({
+      where: { id: 'default' },
+      update: {
+        upiId,
+        payeeName,
+        qrImageUrl: qrImageUrl || null,
+        notes: notes || null,
+      },
+      create: {
+        id: 'default',
+        upiId,
+        payeeName,
+        qrImageUrl: qrImageUrl || null,
+        notes: notes || null,
+      },
+    });
+
+    res.status(200).json({
+      success: true,
+      settings: {
+        upiId: saved.upiId,
+        payeeName: saved.payeeName,
+        qrImageUrl: saved.qrImageUrl || '',
+        notes: saved.notes || '',
+        updatedAt: saved.updatedAt.toISOString(),
+      },
+    });
+  } catch (error) {
+    console.error('updatePaymentSettings error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to save UPI payment settings.',
+    });
+  }
+}
+
 export async function listFees(_req: AuthRequest, res: Response): Promise<void> {
   try {
     await ensureCurrentMonthFees();
 
-    const [feeRecords, students] = await Promise.all([
+    const [feeRecords, students, paymentSettings] = await Promise.all([
       prisma.feeRecord.findMany({
         where: { feeType: 'MONTHLY' },
         orderBy: { createdAt: 'desc' },
@@ -174,6 +288,10 @@ export async function listFees(_req: AuthRequest, res: Response): Promise<void> 
             orderBy: { createdAt: 'desc' },
             take: 1,
           },
+          proofs: {
+            orderBy: { createdAt: 'desc' },
+            take: 1,
+          },
         },
       }),
       prisma.student.findMany({
@@ -186,10 +304,12 @@ export async function listFees(_req: AuthRequest, res: Response): Promise<void> 
           monthlyFee: true,
         },
       }),
+      prisma.paymentSettings.findUnique({ where: { id: 'default' } }),
     ]);
 
     const formattedFees = feeRecords.map((item) => {
       const latestPayment = item.payments[0];
+      const latestProof = item.proofs[0];
       return {
         id: item.id,
         studentId: item.student.id,
@@ -217,6 +337,17 @@ export async function listFees(_req: AuthRequest, res: Response): Promise<void> 
             latestPayment.notes ||
             'Confirmed by instructor'
           : undefined,
+        latestProof: latestProof
+          ? {
+              id: latestProof.id,
+              amountPaid: latestProof.amountPaid,
+              utrNumber: latestProof.utrNumber,
+              screenshotUrl: latestProof.screenshotUrl,
+              status: latestProof.status,
+              reviewNote: latestProof.reviewNote || '',
+              submittedAt: latestProof.createdAt.toISOString(),
+            }
+          : null,
       };
     });
 
@@ -224,6 +355,14 @@ export async function listFees(_req: AuthRequest, res: Response): Promise<void> 
       success: true,
       fees: formattedFees,
       students,
+      paymentSettings: paymentSettings
+        ? {
+            upiId: paymentSettings.upiId,
+            payeeName: paymentSettings.payeeName,
+            qrImageUrl: paymentSettings.qrImageUrl || '',
+            notes: paymentSettings.notes || '',
+          }
+        : null,
     });
   } catch (error) {
     console.error('listFees error:', error);
@@ -246,30 +385,38 @@ export async function listParentFees(
   try {
     await ensureCurrentMonthFees();
 
-    const parentProfile = await prisma.parent.findUnique({
-      where: { userId: req.user.userId },
-      include: {
-        students: {
-          orderBy: { createdAt: 'asc' },
-          include: {
-            feeRecords: {
-              where: { feeType: 'MONTHLY' },
-              orderBy: { dueDate: 'desc' },
-              include: {
-                payments: {
-                  orderBy: { createdAt: 'desc' },
-                  take: 1,
+    const [parentProfile, paymentSettings] = await Promise.all([
+      prisma.parent.findUnique({
+        where: { userId: req.user.userId },
+        include: {
+          students: {
+            orderBy: { createdAt: 'asc' },
+            include: {
+              feeRecords: {
+                where: { feeType: 'MONTHLY' },
+                orderBy: { dueDate: 'desc' },
+                include: {
+                  payments: {
+                    orderBy: { createdAt: 'desc' },
+                    take: 1,
+                  },
+                  proofs: {
+                    orderBy: { createdAt: 'desc' },
+                    take: 1,
+                  },
                 },
               },
             },
           },
         },
-      },
-    });
+      }),
+      prisma.paymentSettings.findUnique({ where: { id: 'default' } }),
+    ]);
 
     const fees = (parentProfile?.students ?? []).flatMap((student) =>
       student.feeRecords.map((item) => {
         const latestPayment = item.payments[0];
+        const latestProof = item.proofs[0];
         return {
           id: item.id,
           studentId: student.id,
@@ -294,6 +441,17 @@ export async function listParentFees(
               latestPayment.notes ||
               'Confirmed by instructor'
             : undefined,
+          latestProof: latestProof
+            ? {
+                id: latestProof.id,
+                amountPaid: latestProof.amountPaid,
+                utrNumber: latestProof.utrNumber,
+                screenshotUrl: latestProof.screenshotUrl,
+                status: latestProof.status,
+                reviewNote: latestProof.reviewNote || '',
+                submittedAt: latestProof.createdAt.toISOString(),
+              }
+            : null,
         };
       })
     );
@@ -301,12 +459,217 @@ export async function listParentFees(
     res.status(200).json({
       success: true,
       fees,
+      paymentSettings: paymentSettings
+        ? {
+            upiId: paymentSettings.upiId,
+            payeeName: paymentSettings.payeeName,
+            qrImageUrl: paymentSettings.qrImageUrl || '',
+            notes: paymentSettings.notes || '',
+          }
+        : null,
     });
   } catch (error) {
     console.error('listParentFees error:', error);
     res.status(500).json({
       success: false,
       message: 'Failed to load family fee history.',
+    });
+  }
+}
+
+export async function submitPaymentProof(
+  req: AuthRequest,
+  res: Response
+): Promise<void> {
+  if (!req.user) {
+    res.status(401).json({ success: false, message: 'Unauthorized' });
+    return;
+  }
+
+  const feeRecordId = String(req.params.id);
+  const parsed = submitProofSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({
+      success: false,
+      message: parsed.error.issues[0]?.message || 'Invalid payment proof.',
+    });
+    return;
+  }
+
+  try {
+    const [parentProfile, feeRecord] = await Promise.all([
+      prisma.parent.findUnique({
+        where: { userId: req.user.userId },
+        select: { id: true },
+      }),
+      prisma.feeRecord.findUnique({
+        where: { id: feeRecordId },
+        include: { student: { select: { parentId: true } } },
+      }),
+    ]);
+
+    if (
+      !parentProfile ||
+      !feeRecord ||
+      feeRecord.student.parentId !== parentProfile.id
+    ) {
+      res.status(404).json({
+        success: false,
+        message: 'Fee record not found for this parent account.',
+      });
+      return;
+    }
+
+    if (feeRecord.status === 'PAID' || feeRecord.status === 'WAIVED') {
+      res.status(400).json({
+        success: false,
+        message: 'This fee record is already confirmed as PAID.',
+      });
+      return;
+    }
+
+    const proof = await prisma.paymentProof.create({
+      data: {
+        feeRecordId,
+        amountPaid: parsed.data.amountPaid ?? feeRecord.amount,
+        utrNumber: parsed.data.utrNumber,
+        screenshotUrl: parsed.data.screenshotUrl,
+        status: 'PENDING_VERIFICATION',
+      },
+    });
+
+    res.status(201).json({
+      success: true,
+      proof: {
+        id: proof.id,
+        amountPaid: proof.amountPaid,
+        utrNumber: proof.utrNumber,
+        screenshotUrl: proof.screenshotUrl,
+        status: proof.status,
+        reviewNote: '',
+        submittedAt: proof.createdAt.toISOString(),
+      },
+    });
+  } catch (error) {
+    console.error('submitPaymentProof error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to submit payment proof.',
+    });
+  }
+}
+
+export async function approvePaymentProof(
+  req: AuthRequest,
+  res: Response
+): Promise<void> {
+  const proofId = String(req.params.proofId);
+
+  try {
+    const proof = await prisma.paymentProof.findUnique({
+      where: { id: proofId },
+      include: { feeRecord: true },
+    });
+
+    if (!proof) {
+      res.status(404).json({
+        success: false,
+        message: 'Payment proof not found.',
+      });
+      return;
+    }
+
+    const now = new Date();
+
+    await prisma.$transaction([
+      prisma.paymentProof.update({
+        where: { id: proofId },
+        data: {
+          status: 'APPROVED',
+          reviewedById: req.user?.userId ?? null,
+          reviewedAt: now,
+          reviewNote: 'Verified and approved by instructor',
+        },
+      }),
+      prisma.feeRecord.update({
+        where: { id: proof.feeRecordId },
+        data: { status: 'PAID' },
+      }),
+      prisma.payment.create({
+        data: {
+          feeRecordId: proof.feeRecordId,
+          amountPaid: proof.amountPaid,
+          paymentDate: now,
+          paymentMethod: 'UPI_PHONEPE',
+          transactionRef: proof.utrNumber,
+          notes: `UPI proof verified (UTR: ${proof.utrNumber})`,
+          confirmedById: req.user?.userId ?? null,
+        },
+      }),
+    ]);
+
+    res.status(200).json({
+      success: true,
+      feeRecordId: proof.feeRecordId,
+      paymentDate: formatDateOnly(now),
+      paymentMethod: METHOD_TO_LABEL.UPI_PHONEPE,
+      referenceNote: proof.utrNumber,
+    });
+  } catch (error) {
+    console.error('approvePaymentProof error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to approve payment proof.',
+    });
+  }
+}
+
+export async function rejectPaymentProof(
+  req: AuthRequest,
+  res: Response
+): Promise<void> {
+  const proofId = String(req.params.proofId);
+  const parsed = rejectProofSchema.safeParse(req.body);
+  const reviewNote = parsed.success
+    ? parsed.data.reviewNote
+    : 'Screenshot or UTR could not be verified. Please re-upload.';
+
+  try {
+    const proof = await prisma.paymentProof.findUnique({
+      where: { id: proofId },
+    });
+
+    if (!proof) {
+      res.status(404).json({
+        success: false,
+        message: 'Payment proof not found.',
+      });
+      return;
+    }
+
+    const updated = await prisma.paymentProof.update({
+      where: { id: proofId },
+      data: {
+        status: 'REJECTED',
+        reviewNote,
+        reviewedById: req.user?.userId ?? null,
+        reviewedAt: new Date(),
+      },
+    });
+
+    res.status(200).json({
+      success: true,
+      proof: {
+        id: updated.id,
+        status: updated.status,
+        reviewNote: updated.reviewNote || '',
+      },
+    });
+  } catch (error) {
+    console.error('rejectPaymentProof error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to reject payment proof.',
     });
   }
 }
@@ -386,6 +749,7 @@ export async function createFeeRecord(
         amount: created.amount,
         dueDate: formatDateOnly(created.dueDate),
         status: 'PENDING',
+        latestProof: null,
       },
     });
   } catch (error) {

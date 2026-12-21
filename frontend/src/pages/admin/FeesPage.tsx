@@ -4,15 +4,20 @@ import axios from 'axios';
 import {
   AlertCircle,
   CheckCircle2,
+  Clock,
   CreditCard,
   Download,
+  ExternalLink,
   Loader2,
   MessageCircle,
   Plus,
   Printer,
+  QrCode,
   Search,
   Trash2,
+  Upload,
   X,
+  XCircle,
 } from 'lucide-react';
 import StatusBadge from '../../components/StatusBadge';
 import api from '../../services/api';
@@ -20,9 +25,27 @@ import { openPrintableFeeReceipt } from '../../utils/feeReceipt';
 
 type FeeStatus = 'PAID' | 'PENDING' | 'OVERDUE';
 type PaymentMethod = 'PhonePe / UPI' | 'Cash' | 'Bank Transfer';
+type ProofStatus = 'NONE' | 'PENDING_VERIFICATION' | 'APPROVED' | 'REJECTED';
 
 const ACADEMY_NAME = 'Legacy Martial Arts Academy';
-const UPI_PHONE = '8125422916';
+const FALLBACK_UPI_PHONE = '8125422916';
+
+interface PaymentSettingsDto {
+  upiId: string;
+  payeeName: string;
+  qrImageUrl: string;
+  notes: string;
+}
+
+interface LatestProofDto {
+  id: string;
+  amountPaid: number;
+  utrNumber: string;
+  screenshotUrl: string;
+  status: ProofStatus;
+  reviewNote: string;
+  submittedAt: string;
+}
 
 interface FeeRecordItem {
   id: string;
@@ -40,6 +63,7 @@ interface FeeRecordItem {
   paymentDate?: string;
   paymentMethod?: PaymentMethod;
   referenceNote?: string;
+  latestProof?: LatestProofDto | null;
 }
 
 interface StudentOption {
@@ -63,7 +87,10 @@ function getDefaultBillingFields() {
   };
 }
 
-function buildWhatsAppReminderUrl(fee: FeeRecordItem): string | null {
+function buildWhatsAppReminderUrl(
+  fee: FeeRecordItem,
+  activeUpi: string
+): string | null {
   const digits = (fee.parentPhone ?? '').replace(/\D/g, '');
   if (!digits) return null;
   const intlPhone = digits.length === 10 ? `91${digits}` : digits;
@@ -72,13 +99,14 @@ function buildWhatsAppReminderUrl(fee: FeeRecordItem): string | null {
     fee.status === 'OVERDUE'
       ? `is now *OVERDUE* (Due Date: ${fee.dueDate}).`
       : `is due by *${fee.dueDate}*.`;
+  const upiLabel = activeUpi || FALLBACK_UPI_PHONE;
 
   const message = [
     greeting,
     '',
     `This is a polite reminder from *${ACADEMY_NAME}* that the monthly fee for *${fee.studentName}* (${fee.studentCode}) for *${fee.billingLabel}* (₹${fee.amount.toLocaleString('en-IN')}) ${statusLine}`,
     '',
-    `Kindly pay via PhonePe / UPI (${UPI_PHONE}) or Cash at the dojo and share the payment screenshot here for confirmation.`,
+    `Kindly pay via PhonePe / UPI (${upiLabel}) or Cash at the dojo and submit the payment screenshot & UTR in the Parent Portal for confirmation.`,
     '',
     'Thank you!',
   ].join('\n');
@@ -106,6 +134,31 @@ export default function FeesPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [monthFilter, setMonthFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | FeeStatus>('ALL');
+
+  // UPI Payment Settings state
+  const [paymentSettings, setPaymentSettings] = useState<PaymentSettingsDto>({
+    upiId: '',
+    payeeName: ACADEMY_NAME,
+    qrImageUrl: '',
+    notes: '',
+  });
+  const [showUpiModal, setShowUpiModal] = useState(false);
+  const [upiDraft, setUpiDraft] = useState<PaymentSettingsDto>({
+    upiId: '',
+    payeeName: ACADEMY_NAME,
+    qrImageUrl: '',
+    notes: '',
+  });
+  const [savingUpi, setSavingUpi] = useState(false);
+
+  // Proof review state
+  const [reviewingProofId, setReviewingProofId] = useState<string | null>(null);
+  const [previewProof, setPreviewProof] = useState<{
+    title: string;
+    utrNumber: string;
+    amountPaid: number;
+    screenshotUrl: string;
+  } | null>(null);
 
   // Confirm Payment Modal state
   const [confirmingFee, setConfirmingFee] = useState<FeeRecordItem | null>(null);
@@ -135,11 +188,22 @@ export default function FeesPage() {
         success: boolean;
         fees: FeeRecordItem[];
         students: StudentOption[];
+        paymentSettings?: PaymentSettingsDto | null;
       }>('/fees')
       .then((res) => {
         if (!mounted) return;
         setFees(res.data.fees);
         setStudents(res.data.students);
+        if (res.data.paymentSettings) {
+          const loaded: PaymentSettingsDto = {
+            upiId: res.data.paymentSettings.upiId || '',
+            payeeName: res.data.paymentSettings.payeeName || ACADEMY_NAME,
+            qrImageUrl: res.data.paymentSettings.qrImageUrl || '',
+            notes: res.data.paymentSettings.notes || '',
+          };
+          setPaymentSettings(loaded);
+          setUpiDraft(loaded);
+        }
         if (res.data.students.length > 0) {
           setNewStudentId(res.data.students[0].id);
           setNewAmount(String(res.data.students[0].monthlyFee ?? 500));
@@ -160,6 +224,140 @@ export default function FeesPage() {
       mounted = false;
     };
   }, []);
+
+  const pendingProofs = useMemo(
+    () =>
+      fees
+        .filter(
+          (f) =>
+            f.status !== 'PAID' &&
+            f.latestProof?.status === 'PENDING_VERIFICATION'
+        )
+        .map((f) => ({ fee: f, proof: f.latestProof! })),
+    [fees]
+  );
+
+  const handleQrUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 2_500_000) {
+      setError('QR image must be under 2.5 MB.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setUpiDraft((prev) => ({ ...prev, qrImageUrl: reader.result as string }));
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleSaveUpiSettings = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setSavingUpi(true);
+    setError('');
+
+    try {
+      const res = await api.put<{
+        success: boolean;
+        settings: PaymentSettingsDto;
+      }>('/fees/payment-settings', {
+        upiId: upiDraft.upiId.trim(),
+        payeeName: upiDraft.payeeName.trim() || ACADEMY_NAME,
+        qrImageUrl: upiDraft.qrImageUrl || null,
+        notes: upiDraft.notes.trim() || null,
+      });
+
+      setPaymentSettings(res.data.settings);
+      setUpiDraft(res.data.settings);
+      setShowUpiModal(false);
+    } catch (err) {
+      const msg = axios.isAxiosError(err)
+        ? (err.response?.data as { message?: string })?.message
+        : undefined;
+      setError(msg || 'Failed to save UPI payment settings.');
+    } finally {
+      setSavingUpi(false);
+    }
+  };
+
+  const handleApproveProof = async (fee: FeeRecordItem, proofId: string) => {
+    setReviewingProofId(proofId);
+    setError('');
+    try {
+      const res = await api.post<{
+        success: boolean;
+        feeRecordId: string;
+        paymentDate: string;
+        paymentMethod: PaymentMethod;
+        referenceNote: string;
+      }>(`/fees/proofs/${proofId}/approve`);
+
+      setFees((prev) =>
+        prev.map((item) =>
+          item.id === fee.id
+            ? {
+                ...item,
+                status: 'PAID',
+                paymentDate: res.data.paymentDate,
+                paymentMethod: res.data.paymentMethod,
+                referenceNote: res.data.referenceNote,
+                latestProof: item.latestProof
+                  ? { ...item.latestProof, status: 'APPROVED' }
+                  : null,
+              }
+            : item
+        )
+      );
+      if (previewProof?.utrNumber === fee.latestProof?.utrNumber) {
+        setPreviewProof(null);
+      }
+    } catch (err) {
+      const msg = axios.isAxiosError(err)
+        ? (err.response?.data as { message?: string })?.message
+        : undefined;
+      setError(msg || 'Failed to approve payment proof.');
+    } finally {
+      setReviewingProofId(null);
+    }
+  };
+
+  const handleRejectProof = async (fee: FeeRecordItem, proofId: string) => {
+    setReviewingProofId(proofId);
+    setError('');
+    try {
+      const res = await api.post<{
+        success: boolean;
+        proof: { id: string; status: ProofStatus; reviewNote: string };
+      }>(`/fees/proofs/${proofId}/reject`, {
+        reviewNote:
+          'UTR or screenshot could not be matched. Please re-upload clear proof.',
+      });
+
+      setFees((prev) =>
+        prev.map((item) =>
+          item.id === fee.id && item.latestProof
+            ? {
+                ...item,
+                latestProof: {
+                  ...item.latestProof,
+                  status: res.data.proof.status,
+                  reviewNote: res.data.proof.reviewNote,
+                },
+              }
+            : item
+        )
+      );
+    } catch (err) {
+      const msg = axios.isAxiosError(err)
+        ? (err.response?.data as { message?: string })?.message
+        : undefined;
+      setError(msg || 'Failed to reject payment proof.');
+    } finally {
+      setReviewingProofId(null);
+    }
+  };
 
   const handleConfirmPayment = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -371,12 +569,27 @@ export default function FeesPage() {
             Monthly Fees &amp; Payment Records
           </h2>
           <p className="text-sm text-legacy-muted">
-            Auto-generated on the 1st of every month; unpaid records turn
-            OVERDUE after the due date
+            Active UPI:{' '}
+            <strong className="text-legacy-black font-mono">
+              {paymentSettings.upiId || `${FALLBACK_UPI_PHONE} (fallback)`}
+            </strong>{' '}
+            • Verify parent payment proofs &amp; issue PDF receipts
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setUpiDraft(paymentSettings);
+              setShowUpiModal(true);
+            }}
+            className="inline-flex items-center justify-center gap-2 h-11 px-4 rounded-lg border border-gray-300 bg-white text-legacy-black text-sm font-semibold hover:bg-gray-50 cursor-pointer"
+          >
+            <QrCode className="w-4 h-4 text-legacy-red" />
+            <span>UPI Settings</span>
+          </button>
+
           <button
             type="button"
             onClick={handleExportCsv}
@@ -406,6 +619,83 @@ export default function FeesPage() {
           <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-legacy-red" />
           <span>{error}</span>
         </div>
+      )}
+
+      {/* Pending Verification Queue */}
+      {pendingProofs.length > 0 && (
+        <section className="bg-amber-50/70 border border-amber-200 rounded-xl p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Clock className="w-4 h-4 text-amber-700" />
+              <h3 className="text-sm font-bold text-amber-950">
+                Pending Payment Verification ({pendingProofs.length})
+              </h3>
+            </div>
+            <span className="text-xs text-amber-800">
+              Approving marks the fee PAID and unlocks the PDF receipt
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {pendingProofs.map(({ fee, proof }) => (
+              <div
+                key={proof.id}
+                className="bg-white border border-amber-200 rounded-xl p-3.5 flex items-start justify-between gap-3"
+              >
+                <div className="space-y-1 min-w-0">
+                  <p className="text-sm font-bold text-legacy-black truncate">
+                    {fee.studentName}{' '}
+                    <span className="font-mono text-xs text-legacy-muted">
+                      ({fee.studentCode})
+                    </span>
+                  </p>
+                  <p className="text-xs text-legacy-muted">
+                    {fee.billingLabel} •{' '}
+                    <strong className="text-legacy-black">
+                      ₹{proof.amountPaid.toLocaleString('en-IN')}
+                    </strong>{' '}
+                    • UTR: <span className="font-mono">{proof.utrNumber}</span>
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPreviewProof({
+                        title: `${fee.studentName} — ${fee.billingLabel}`,
+                        utrNumber: proof.utrNumber,
+                        amountPaid: proof.amountPaid,
+                        screenshotUrl: proof.screenshotUrl,
+                      })
+                    }
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-legacy-red underline cursor-pointer mt-0.5"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>View Screenshot</span>
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    disabled={reviewingProofId === proof.id}
+                    onClick={() => handleApproveProof(fee, proof.id)}
+                    className="h-9 px-3 rounded-lg bg-green-600 text-white text-xs font-semibold hover:bg-green-700 disabled:opacity-60 cursor-pointer"
+                  >
+                    Approve
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Reject proof for ${fee.studentName}`}
+                    disabled={reviewingProofId === proof.id}
+                    onClick={() => handleRejectProof(fee, proof.id)}
+                    className="h-9 px-2.5 rounded-lg border border-red-200 bg-red-50 text-legacy-red text-xs font-semibold hover:bg-legacy-red hover:text-white disabled:opacity-60 cursor-pointer"
+                  >
+                    <XCircle className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
       )}
 
       {/* Collection Summary Cards */}
@@ -504,7 +794,10 @@ export default function FeesPage() {
           </div>
         ) : (
           filteredFees.map((fee) => {
-            const whatsappUrl = buildWhatsAppReminderUrl(fee);
+            const whatsappUrl = buildWhatsAppReminderUrl(
+              fee,
+              paymentSettings.upiId
+            );
             return (
               <div
                 key={fee.id}
@@ -523,6 +816,13 @@ export default function FeesPage() {
                       label={fee.status}
                       variant={getStatusVariant(fee.status)}
                     />
+                    {fee.status !== 'PAID' &&
+                      fee.latestProof?.status === 'PENDING_VERIFICATION' && (
+                        <StatusBadge
+                          label="Proof Pending"
+                          variant="warning"
+                        />
+                      )}
                   </div>
 
                   <p className="text-xs text-legacy-muted">
@@ -576,7 +876,7 @@ export default function FeesPage() {
                           setPaymentDate(
                             new Date().toISOString().split('T')[0]
                           );
-                          setReferenceNote('');
+                          setReferenceNote(fee.latestProof?.utrNumber || '');
                         }}
                         className="h-10 px-3.5 rounded-lg bg-legacy-black text-white text-xs font-semibold hover:bg-gray-800 inline-flex items-center gap-1.5 cursor-pointer"
                       >
@@ -601,6 +901,163 @@ export default function FeesPage() {
           })
         )}
       </div>
+
+      {/* Editable UPI Settings Modal */}
+      {showUpiModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-white rounded-2xl border border-gray-200 p-6 shadow-lg">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-lg font-bold text-legacy-black">
+                UPI &amp; QR Payment Settings
+              </h3>
+              <button
+                type="button"
+                aria-label="Close UPI settings"
+                onClick={() => setShowUpiModal(false)}
+                className="p-1 text-gray-400 hover:text-legacy-black cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveUpiSettings} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-legacy-black mb-1">
+                  Active UPI ID *
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g., 8125422916@ybl or newbank@okaxis"
+                  value={upiDraft.upiId}
+                  onChange={(e) =>
+                    setUpiDraft((prev) => ({ ...prev, upiId: e.target.value }))
+                  }
+                  className="w-full h-11 px-3 rounded-lg border border-gray-300 text-sm focus:outline-none focus:border-legacy-black"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-legacy-black mb-1">
+                  Payee Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={upiDraft.payeeName}
+                  onChange={(e) =>
+                    setUpiDraft((prev) => ({
+                      ...prev,
+                      payeeName: e.target.value,
+                    }))
+                  }
+                  className="w-full h-11 px-3 rounded-lg border border-gray-300 text-sm focus:outline-none focus:border-legacy-black"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-legacy-black mb-1">
+                  Custom QR Image Override (optional)
+                </label>
+                <label className="flex items-center justify-center gap-2 h-10 px-3 rounded-lg border border-dashed border-gray-300 bg-gray-50 text-xs font-semibold text-legacy-black hover:bg-gray-100 cursor-pointer">
+                  <Upload className="w-4 h-4 text-legacy-red" />
+                  <span>
+                    {upiDraft.qrImageUrl ? 'Replace QR Image' : 'Upload QR Image'}
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handleQrUpload}
+                    className="hidden"
+                  />
+                </label>
+                {upiDraft.qrImageUrl && (
+                  <div className="mt-2 flex items-center justify-between gap-3">
+                    <img
+                      src={upiDraft.qrImageUrl}
+                      alt="Uploaded QR preview"
+                      className="h-20 w-20 object-contain rounded-lg border border-gray-200 bg-white p-1"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setUpiDraft((prev) => ({ ...prev, qrImageUrl: '' }))
+                      }
+                      className="text-xs font-semibold text-legacy-red underline cursor-pointer"
+                    >
+                      Remove (use auto UPI QR)
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-legacy-black mb-1">
+                  Note for Parents (optional)
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g., Updated bank account — please verify name before paying"
+                  value={upiDraft.notes}
+                  onChange={(e) =>
+                    setUpiDraft((prev) => ({ ...prev, notes: e.target.value }))
+                  }
+                  className="w-full h-11 px-3 rounded-lg border border-gray-300 text-sm focus:outline-none focus:border-legacy-black"
+                />
+              </div>
+
+              <div className="flex gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowUpiModal(false)}
+                  className="flex-1 h-11 rounded-lg border border-gray-300 text-sm font-semibold text-legacy-black hover:bg-gray-50 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingUpi}
+                  className="flex-1 h-11 rounded-lg bg-legacy-red text-white text-sm font-semibold hover:bg-legacy-red-hover disabled:opacity-60 cursor-pointer"
+                >
+                  {savingUpi ? 'Saving...' : 'Save UPI Settings'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Proof Screenshot Preview Modal */}
+      {previewProof && (
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+          <div className="w-full max-w-xl bg-white rounded-2xl overflow-hidden shadow-2xl">
+            <div className="px-5 py-3.5 bg-legacy-black text-white flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-bold">{previewProof.title}</h3>
+                <p className="text-xs text-gray-300 font-mono">
+                  UTR: {previewProof.utrNumber} • ₹
+                  {previewProof.amountPaid.toLocaleString('en-IN')}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close proof preview"
+                onClick={() => setPreviewProof(null)}
+                className="p-1.5 rounded-lg text-gray-300 hover:text-white cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-4 bg-gray-100 flex items-center justify-center max-h-[75vh] overflow-auto">
+              <img
+                src={previewProof.screenshotUrl}
+                alt="Payment proof screenshot"
+                className="max-w-full max-h-[68vh] object-contain rounded-lg"
+              />
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Explicit Payment Confirmation Modal */}
       {confirmingFee && (
